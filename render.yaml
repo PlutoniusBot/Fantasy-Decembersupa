@@ -1,0 +1,28 @@
+# Render Blueprint: Dashboard -> New -> Blueprint -> pick this repo.
+# This is the always-on setup. The database lives on a persistent disk, which Render only
+# offers on paid web services (a free service sleeps after 15 minutes idle and loses its
+# files on every restart or deploy).
+#
+# To try it for free as a throwaway demo, change `plan: starter` to `plan: free` and
+# delete the whole `disk:` block (and the FANTASY_DATA variable). Data will reset.
+services:
+  - type: web
+    name: fantasy-league
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    # One worker only: the draft clock and season clock run inside it.
+    startCommand: gunicorn --workers 1 --threads 4 --timeout 60 --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /healthz
+    autoDeploy: true            # redeploys whenever you push to GitHub
+    envVars:
+      - key: FANTASY_TICKER     # start the background clock (draft picks, finalizing matchups)
+        value: "1"
+      - key: FANTASY_DATA       # where the database and key live (the disk below)
+        value: /var/data
+      - key: SECRET_KEY         # signs login cookies; Render generates one for you
+        generateValue: true
+    disk:
+      name: league-data
+      mountPath: /var/data
+      sizeGB: 1
