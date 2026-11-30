@@ -140,6 +140,9 @@ class HybridRow(dict):
 
 
 def hybrid_row(cursor):
+    # psycopg also asks for a row factory on UPDATE/DELETE statements with no result set.
+    if cursor.description is None:
+        return tuple
     names = [column.name for column in cursor.description]
     return lambda values: HybridRow(names, values)
 
