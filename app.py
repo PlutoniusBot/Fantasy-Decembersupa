@@ -1980,12 +1980,12 @@ OWNER_PLAYERS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <div class=card><p class=muted>Only the league owner can change these settings. Power must be from 0 to 7. Changing a player position moves them to the bench so their team can set a valid lineup again.</p>
 <div class="scroll"><table>
 <tr><th>Player</th><th>Team</th><th>Position</th><th>Power</th><th></th></tr>
-{% for p in rows %}<tr><form method=post action="/l/{{ l.code }}/owner/players">
-<input type=hidden name=player_id value="{{ p.id }}">
-<td>{{ p.name }}</td><td>{{ p.tname or 'Free agent' }}</td>
-<td><select name=position>{% for x in positions %}<option value="{{ x }}" {{ 'selected' if (p.position or 'Tradition')==x }}>{{ x }}</option>{% endfor %}</select></td>
-<td><select name=power>{% for n in range(8) %}<option value="{{ n }}" {{ 'selected' if (p.power if p.power is not none else 3)==n }}>{{ n }}</option>{% endfor %}</select></td>
-<td><button>Save</button></td></form></tr>{% endfor %}
+{% for p in rows %}<tr>
+<td><form id="edit-{{ p.id }}" method=post action="/l/{{ l.code }}/owner/players"><input type=hidden name=player_id value="{{ p.id }}">{{ p.name }}</form></td>
+<td>{{ p.tname or 'Free agent' }}</td>
+<td><select form="edit-{{ p.id }}" name=position>{% for x in positions %}<option value="{{ x }}" {{ 'selected' if (p.position or 'Tradition')==x }}>{{ x }}</option>{% endfor %}</select></td>
+<td><select form="edit-{{ p.id }}" name=power>{% for n in range(8) %}<option value="{{ n }}" {{ 'selected' if (p.power if p.power is not none else 3)==n }}>{{ n }}</option>{% endfor %}</select></td>
+<td><button form="edit-{{ p.id }}">Save</button></td></tr>{% endfor %}
 </table></div></div>
 {% endblock %}"""
 VALUES = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
