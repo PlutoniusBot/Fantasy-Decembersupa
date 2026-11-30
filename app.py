@@ -18,7 +18,6 @@ from players_data import all_players
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("FANTASY_DATA", BASE)
-DB_PATH = os.environ.get("FANTASY_DB", os.path.join(DATA_DIR, "fantasy.db"))
 KEY_PATH = os.path.join(DATA_DIR, ".secret_key")
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -174,19 +173,19 @@ class Database:
         self.connection = connection
 
     def execute(self, sql, args=()):
-        sql = re.sub(r"\\bifnull\\s*\\(", "COALESCE(", sql, flags=re.I)
+        sql = re.sub(r"\bifnull\s*\(", "COALESCE(", sql, flags=re.I)
         sql = re.sub(
-            r"^\\s*insert\\s+or\\s+replace\\s+into\\s+pscores",
+            r"^\s*insert\s+or\s+replace\s+into\s+pscores",
             "INSERT INTO pscores", sql, flags=re.I)
-        if re.match(r"^\\s*insert\\s+into\\s+pscores", sql, re.I):
+        if re.match(r"^\s*insert\s+into\s+pscores", sql, re.I):
             sql = sql.rstrip().rstrip(";") + (
                 " ON CONFLICT (player_id, round) DO UPDATE SET "
                 "raw=EXCLUDED.raw, eff=EXCLUDED.eff, "
                 "team_id=EXCLUDED.team_id, slot=EXCLUDED.slot")
         sql = re.sub(
-            r"^\\s*insert\\s+or\\s+replace\\s+into\\s+practice",
+            r"^\s*insert\s+or\s+replace\s+into\s+practice",
             "INSERT INTO practice", sql, flags=re.I)
-        if re.match(r"^\\s*insert\\s+into\\s+practice", sql, re.I):
+        if re.match(r"^\s*insert\s+into\s+practice", sql, re.I):
             sql = sql.rstrip().rstrip(";") + (
                 " ON CONFLICT (league_id, team_id) DO UPDATE SET state=EXCLUDED.state")
         return self.connection.execute(_postgres_placeholders(sql), args or None)
