@@ -65,13 +65,35 @@ settings or a local environment loader.
 The default player pool is in `players_data.py` (57 players per holiday, 228 total).
 `python seed.py LEAGUECODE` refreshes an existing league's pool.
 
-## Deploy
+## Deploy to Vercel (recommended)
 
-The repository includes a Render Blueprint in `render.yaml`. Create the Supabase project
-and run the SQL schema first. Then connect the GitHub repository to Render, add
-`DATABASE_URL` in the Render environment settings, and deploy. Render generates
-`SECRET_KEY` from the blueprint. Keep a single web instance because the background clock
-runs in the app process.
+This repository is a Flask app. Vercel detects the root-level `app.py` automatically;
+no separate frontend or API rewrite is needed.
+
+1. Create your Supabase project and run `supabase/schema.sql` in its SQL Editor.
+2. Push the `supabase-migration` branch to GitHub, then import this repository at
+   [Vercel New Project](https://vercel.com/new).
+3. Keep the project root as the repository root. Vercel should detect Flask/Python
+   automatically; do not set a custom build command or output directory.
+4. In **Project Settings → Environment Variables**, add:
+   - `DATABASE_URL`: the full Supabase **Shared Pooler** connection URI. Replace the
+     password placeholder locally before pasting it into Vercel.
+   - `SECRET_KEY`: a long, random secret used to sign sessions. Generate a fresh value;
+     do not reuse the database password.
+5. Deploy. Keep both values private and do not commit them to GitHub.
+
+### Important Vercel runtime note
+
+Vercel runs Flask as a request-driven Function, not as a permanently running server.
+The app advances its draft/season engine when requests arrive, but its background
+30-second ticker is deliberately disabled on Vercel. That means timed auto-picks and
+matchup finalization can be delayed until another request reaches the app. For dependable
+hands-off timing, this project needs a separate always-on worker or a scheduler that calls
+a protected tick endpoint; Vercel Hobby's built-in Cron schedule is not frequent enough
+for the draft's 20-second pick clock.
+
+`render.yaml` is retained only as an optional Render deployment file. Do not configure
+`FANTASY_TICKER=1` on Vercel.
 
 ## Tests
 
