@@ -58,7 +58,7 @@ owner.get(L)
 check("draft starts by itself when the league is full", rows("select draft_state s from leagues")[0]["s"] == "live")
 blocked = owner.post(L + "/owner/players/replace", follow_redirects=True)
 check("player pool replacement is blocked after draft start",
-      "only before the draft starts" in blocked.get_data(as_text=True)
+      "can only be replaced before the draft starts" in blocked.get_data(as_text=True)
       and len(rows("select * from players")) == 227)
 late = app.app.test_client()
 late.post(L + "/team/join", data={"name": "Late", "pin": "9999"})
