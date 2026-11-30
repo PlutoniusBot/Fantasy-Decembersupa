@@ -6,7 +6,9 @@
 Everything runs by itself (the draft, the schedule, scoring, finalizing). The league
 owner can only veto trades and look at player values. See README.md.
 """
-import os, re, json, math, random, sqlite3, threading, time
+import os, re, json, math, random, threading, time
+import psycopg
+from psycopg.rows import dict_row
 from collections import defaultdict, Counter
 from datetime import date, datetime, timedelta, timezone
 from flask import (Flask, g, request, session, redirect, render_template_string,
@@ -16,23 +18,15 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from players_data import all_players
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.environ.get("FANTASY_DATA", BASE)
-DB_PATH = os.environ.get("FANTASY_DB", os.path.join(DATA_DIR, "fantasy.db"))
-KEY_PATH = os.path.join(DATA_DIR, ".secret_key")
-os.makedirs(DATA_DIR, exist_ok=True)
+SCHEMA_PATH = os.path.join(BASE, "supabase", "schema.sql")
 
 def _secret():
-    if os.environ.get("SECRET_KEY"):
-        return os.environ["SECRET_KEY"].encode()
-    if not os.path.exists(KEY_PATH):
-        with open(KEY_PATH, "wb") as f:
-            f.write(os.urandom(32))
-    return open(KEY_PATH, "rb").read()
+    return os.environ.get("SECRET_KEY", "").encode() or os.urandom(32)
 
 app = Flask(__name__)
 app.secret_key = _secret()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                  SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")))   # https cookies when hosted on Render
+                  SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or os.environ.get("VERCEL")))
 
 # ---------- rules ----------
 POSITIONS = ["Alpha", "Support", "Worker", "Prospect", "Tradition"]
@@ -123,66 +117,22 @@ def show(p, v):
 app.add_template_global(show)
 app.add_template_global(did)
 
-SCHEMA = """
-create table if not exists leagues(
-  id integer primary key, code text unique, name text, owner_pin text);
-create table if not exists teams(
-  id integer primary key, league_id integer, name text, pin text);
-create table if not exists players(
-  id integer primary key, league_id integer, name text,
-  points real default 0, team_id integer);
-create table if not exists games(
-  id integer primary key, league_id integer, round integer, a integer, b integer,
-  score_a real default 0, score_b real default 0, final integer default 0);
-create table if not exists pscores(
-  player_id integer, round integer, raw real, eff real, primary key(player_id, round));
-create table if not exists moves(
-  id integer primary key, league_id integer, ts text, kind text,
-  team_id integer, other_id integer, detail text);
-create table if not exists trades(
-  id integer primary key, league_id integer, from_team integer, to_team integer,
-  give text, get text, status text default 'pending', created text, resolved text);
-create table if not exists lineups(
-  player_id integer, round integer, slot text, primary key(player_id, round));
-create table if not exists practice(
-  league_id integer, team_id integer, state text, primary key(league_id, team_id));
-"""
-MIGRATIONS = [("players", "position", "text default 'Tradition'"), ("players", "slot", "text"),
-              ("players", "base", "real default 0"), ("players", "holiday", "text"),
-              ("players", "power", "integer"), ("players", "score", "real"),
-              ("players", "perf", "integer"), ("players", "unit", "text"),
-              ("pscores", "team_id", "integer"), ("pscores", "slot", "text"),
-              ("leagues", "join_code", "text"), ("leagues", "start_date", "text"),
-              ("leagues", "draft_state", "text default 'setup'"),
-              ("leagues", "draft_order", "text"), ("leagues", "draft_pick", "integer default 0"),
-              ("leagues", "owner_team", "integer"), ("leagues", "size", "integer default 4"),
-              ("leagues", "draft_deadline", "text"), ("leagues", "draft_at", "text")]
+def _sql(sql):
+    sql = sql.replace("?", "%s")
+    return re.sub(r"\\bifnull\\s*\\(", "COALESCE(", sql, flags=re.IGNORECASE)
 
-def pos(s):
-    return s if s in POSITIONS else "Tradition"
-
-# ---------- database ----------
 def db():
     if "db" not in g:
-        c = sqlite3.connect(DB_PATH, timeout=15)
-        c.row_factory = sqlite3.Row
-        c.execute("pragma journal_mode=wal")   # readers don't block the clock thread
-        c.executescript(SCHEMA)
-        for tbl, col, ddl in MIGRATIONS:
-            if col not in [r[1] for r in c.execute(f"pragma table_info({tbl})")]:
-                c.execute(f"alter table {tbl} add column {col} {ddl}")
-        v = c.execute("pragma user_version").fetchone()[0]
-        if v < 2:  # holidays used to be teams; now they're a label on the player
-            c.execute("update players set holiday=(select name from teams where teams.id=players.team_id) "
-                      "where holiday is null and team_id is not null")
-            c.execute("update players set team_id=null, slot=null")
-            c.execute("delete from teams")
-            c.execute("delete from games")
-        if v < 3:  # the old access code becomes the league code
-            c.execute("update leagues set code=join_code where join_code is not null and length(join_code)=6 "
-                      "and not exists (select 1 from leagues l2 where l2.code=leagues.join_code)")
-        if v < 4:
-            c.execute("pragma user_version=4")
+        database_url = os.environ.get("DATABASE_URL")
+        if not database_url:
+            raise RuntimeError("DATABASE_URL is required. Set your Supabase PostgreSQL connection string.")
+        if "sslmode=" not in database_url:
+            database_url += ("&" if "?" in database_url else "?") + "sslmode=require"
+        c = psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10, prepare_threshold=None)
+        with open(SCHEMA_PATH, encoding="utf-8") as schema_file:
+            for statement in schema_file.read().split(";"):
+                if statement.strip():
+                    c.execute(statement)
         c.commit()
         g.db = c
     return g.db
@@ -194,13 +144,19 @@ def close_db(_):
         d.close()
 
 def q(sql, args=(), one=False):
-    rows = db().execute(sql, args).fetchall()
+    rows = db().execute(_sql(sql), args).fetchall()
     return (rows[0] if rows else None) if one else rows
 
 def ex(sql, args=()):
-    cur = db().execute(sql, args)
+    match = re.match(r"\\s*insert\\s+into\\s+([a-z_]+)", sql, flags=re.IGNORECASE)
+    returns_id = bool(match and match.group(1).lower() in {"leagues", "teams", "games", "moves", "trades"})
+    statement = _sql(sql)
+    if returns_id and " returning " not in statement.lower():
+        statement += " RETURNING id"
+    cur = db().execute(statement, args)
+    new_id = cur.fetchone()["id"] if returns_id else None
     db().commit()
-    return cur.lastrowid
+    return new_id
 
 # ---------- auth ----------
 def valid_pin(p):
@@ -520,7 +476,9 @@ def finalize_round(l, r):
         ex("update games set score_a=?, score_b=?, final=1 where id=?",
            (team_score(gm["a"]), team_score(gm["b"]) if gm["b"] else 0, gm["id"]))
     for p in q("select * from players where league_id=?", (lid,)):
-        ex("insert or replace into pscores(player_id,round,raw,eff,team_id,slot) values(?,?,?,?,?,?)",
+        ex("insert into pscores(player_id,round,raw,eff,team_id,slot) values(?,?,?,?,?,?) "
+           "on conflict(player_id,round) do update set raw=excluded.raw, eff=excluded.eff, "
+           "team_id=excluded.team_id, slot=excluded.slot",
            (p["id"], r, p["perf"] or 0, gain(p), p["team_id"], p["slot"]))
     drift_power(lid)
     roll_players(lid, False)  # fresh Performance and Score for the next matchup
@@ -1229,7 +1187,9 @@ def pd_load(l, tid):
     return json.loads(row["state"]) if row else None
 
 def pd_save(l, tid, st):
-    ex("insert or replace into practice(league_id,team_id,state) values(?,?,?)", (l["id"], tid, json.dumps(st)))
+    ex("insert into practice(league_id,team_id,state) values(?,?,?) "
+       "on conflict(league_id,team_id) do update set state=excluded.state",
+       (l["id"], tid, json.dumps(st)))
 
 def pd_clock(st):
     T, sizes = st["T"], Counter(i for i, _ in st["picks"])
@@ -1419,7 +1379,7 @@ def create():
         flash("That league code is taken. Pick another.")
         return redirect("/")
     lid = ex("insert into leagues(code,name,owner_pin,size) values(?,?,?,?)", (code, name, generate_password_hash(pin), size))
-    db().executemany("insert into players(league_id,name,holiday,position,power,unit) values(?,?,?,?,?,?)",
+    db().executemany(_sql("insert into players(league_id,name,holiday,position,power,unit) values(?,?,?,?,?,?)"),
                      [(lid, n, h, p, pw, "|".join(units_for(n))) for h, n, p, pw in all_players()])
     db().commit()
     try:  # optional: when the draft should start (EST)
