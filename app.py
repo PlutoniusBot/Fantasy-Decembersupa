@@ -32,7 +32,7 @@ def _secret():
 app = Flask(__name__)
 app.secret_key = _secret()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                  SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")))   # https cookies when hosted on Render
+                  SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or os.environ.get("VERCEL")))   # secure cookies on hosted HTTPS deployments
 
 # ---------- rules ----------
 POSITIONS = ["Alpha", "Support", "Worker", "Prospect", "Tradition"]
@@ -725,7 +725,8 @@ def start_ticker():
         _ticker_started = True
         threading.Thread(target=ticker, daemon=True).start()
 
-if os.environ.get("FANTASY_TICKER") == "1":   # e.g. under gunicorn
+if os.environ.get("FANTASY_TICKER") == "1" and not os.environ.get("VERCEL"):
+    # Vercel Functions are request-driven; do not start a background thread there.
     start_ticker()
 
 # ---------- matchup views ----------
