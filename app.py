@@ -1623,7 +1623,7 @@ form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   });
   button.addEventListener("click", async () => {
     if (isIOS) {
-      alert("To add Fantasy League on iPhone or iPad:\\n1. Open this page in Safari.\\n2. Tap the Share button.\\n3. Choose Add to Home Screen.\\n4. Tap Add.");
+      alert("To add Fantasy League on iPhone or iPad:\n1. Open this page in Safari.\n2. Tap the Share button.\n3. Choose Add to Home Screen.\n4. Tap Add.");
       return;
     }
     if (installPrompt) {
@@ -1636,7 +1636,7 @@ form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   });
   window.addEventListener("appinstalled", () => { button.hidden = true; });
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("/static/service-worker.js").catch(() => {}));
+    window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(() => {}));
   }
 })();
 </script></body></html>"""
