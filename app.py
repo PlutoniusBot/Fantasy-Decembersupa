@@ -194,7 +194,9 @@ class Database:
         return self.connection.execute(_postgres_placeholders(sql), args or None)
 
     def executemany(self, sql, seq):
-        return self.connection.executemany(_postgres_placeholders(sql), seq)
+        cursor = self.connection.cursor()
+        cursor.executemany(_postgres_placeholders(sql), seq)
+        return cursor
 
     def commit(self):
         self.connection.commit()
