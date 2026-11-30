@@ -3,7 +3,7 @@
 Usage: python seed.py LEAGUECODE
 
 This is intended for leagues that have not drafted any players. It refuses to
-run if any player is assigned to a team or roster slot.
+run if any player is assigned to a team or the draft has started.
 """
 import sys
 import app
@@ -34,9 +34,8 @@ def main(code):
         if len(players) != 227:
             sys.exit(f"Expected 227 source players, found {len(players)}. No players were changed.")
 
-        # Remove the old free-agent pool, then insert the exact supplied list.
-        # The schema cascades this deletion to any player score/lineup rows.
         # Replace the pool atomically: if an insert fails, the old pool remains.
+        # Player score and lineup rows cascade when the old players are deleted.
         database = app.db()
         try:
             database.execute("delete from players where league_id=?", (lid,))
