@@ -1,17 +1,13 @@
-"""Refresh an existing league's player pool (new leagues fill themselves automatically).
+"""Replace an existing league's player pool with the authoritative list.
 
-Usage:  python seed.py LEAGUECODE
-Adds any missing players, renames older names, and gives every player their positions
-and 2 or 3 activities. Points and drifted powers are never overwritten.
+Usage: python seed.py LEAGUECODE
+
+This is intended for leagues that have not drafted any players. It refuses to
+run if any player is assigned to a team or roster slot.
 """
 import sys
 import app
 from players_data import all_players
-
-RENAMES = {"Christmas": {"Mr. Claus": "Santa Claus"},
-           "New Years": {f"{c} Firework": f"Large {c} Firework" for c in
-                         ["Red", "Orange", "Gold", "Yellow", "Lime Green", "Emerald", "Turquoise",
-                          "Sky Blue", "Royal Blue", "Purple", "Magenta", "Hot Pink", "Silver", "White"]}}
 
 
 def main(code):
@@ -19,27 +15,33 @@ def main(code):
         league = app.q("select * from leagues where code=?", (code,), one=True)
         if not league:
             sys.exit(f"No league with code {code}")
+
         lid = league["id"]
-        for holiday, olds in RENAMES.items():
-            for old, new in olds.items():
-                if app.q("select 1 from players where league_id=? and holiday=? and name=?", (lid, holiday, old), one=True) \
-                   and not app.q("select 1 from players where league_id=? and holiday=? and name=?", (lid, holiday, new), one=True):
-                    app.ex("update players set name=? where league_id=? and holiday=? and name=?", (new, lid, holiday, old))
-        added = updated = 0
-        for holiday, name, position, power in all_players():
-            unit = "|".join(app.units_for(name))
-            row = app.q("select id, position from players where league_id=? and holiday=? and name=?", (lid, holiday, name), one=True)
-            if row and row["position"] != position:
-                app.ex("update players set position=?, power=?, slot=null, unit=? where id=?", (position, power, unit, row["id"]))
-                updated += 1
-            elif row:
-                app.ex("update players set power=coalesce(power, ?), unit=? where id=?", (power, unit, row["id"]))
-                updated += 1
-            else:
-                app.ex("insert into players(league_id,name,holiday,position,power,unit) values(?,?,?,?,?,?)",
-                       (lid, name, holiday, position, power, unit))
-                added += 1
-        print(f"{added} players added, {updated} already there")
+        assigned = app.q(
+            "select count(*) as n from players where league_id=? "
+            "and (team_id is not null or slot is not null)",
+            (lid,), one=True)
+        if assigned and assigned["n"]:
+            sys.exit(
+                f"Stopped: {assigned['n']} players are assigned to a team or "
+                "roster slot. No players were changed."
+            )
+
+        players = list(all_players())
+        if len(players) != 227:
+            sys.exit(f"Expected 227 source players, found {len(players)}. No players were changed.")
+
+        # Remove the old free-agent pool, then insert the exact supplied list.
+        # The schema cascades this deletion to any player score/lineup rows.
+        app.ex("delete from players where league_id=?", (lid,))
+        app.db().executemany(
+            "insert into players(league_id,name,holiday,position,power,unit) "
+            "values(?,?,?,?,?,?)",
+            [(lid, name, holiday, position, power, "|".join(app.units_for(name)))
+             for holiday, name, position, power in players],
+        )
+        app.db().commit()
+        print(f"Replaced the league player pool with {len(players)} players.")
 
 
 if __name__ == "__main__":
