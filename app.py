@@ -6,7 +6,8 @@
 Everything runs by itself (the draft, the schedule, scoring, finalizing). The league
 owner can only veto trades and look at player values. See README.md.
 """
-import os, re, json, math, random, sqlite3, threading, time
+import os, re, json, math, random, threading, time
+import psycopg
 from collections import defaultdict, Counter
 from datetime import date, datetime, timedelta, timezone
 from flask import (Flask, g, request, session, redirect, render_template_string,
@@ -17,7 +18,6 @@ from players_data import all_players
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("FANTASY_DATA", BASE)
-DB_PATH = os.environ.get("FANTASY_DB", os.path.join(DATA_DIR, "fantasy.db"))
 KEY_PATH = os.path.join(DATA_DIR, ".secret_key")
 os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -32,7 +32,7 @@ def _secret():
 app = Flask(__name__)
 app.secret_key = _secret()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                  SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")))   # https cookies when hosted on Render
+                  SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or os.environ.get("VERCEL")))   # secure cookies on hosted HTTPS deployments
 
 # ---------- rules ----------
 POSITIONS = ["Alpha", "Support", "Worker", "Prospect", "Tradition"]
@@ -123,69 +123,100 @@ def show(p, v):
 app.add_template_global(show)
 app.add_template_global(did)
 
-SCHEMA = """
-create table if not exists leagues(
-  id integer primary key, code text unique, name text, owner_pin text);
-create table if not exists teams(
-  id integer primary key, league_id integer, name text, pin text);
-create table if not exists players(
-  id integer primary key, league_id integer, name text,
-  points real default 0, team_id integer);
-create table if not exists games(
-  id integer primary key, league_id integer, round integer, a integer, b integer,
-  score_a real default 0, score_b real default 0, final integer default 0);
-create table if not exists pscores(
-  player_id integer, round integer, raw real, eff real, primary key(player_id, round));
-create table if not exists moves(
-  id integer primary key, league_id integer, ts text, kind text,
-  team_id integer, other_id integer, detail text);
-create table if not exists trades(
-  id integer primary key, league_id integer, from_team integer, to_team integer,
-  give text, get text, status text default 'pending', created text, resolved text);
-create table if not exists lineups(
-  player_id integer, round integer, slot text, primary key(player_id, round));
-create table if not exists practice(
-  league_id integer, team_id integer, state text, primary key(league_id, team_id));
-"""
-MIGRATIONS = [("players", "position", "text default 'Tradition'"), ("players", "slot", "text"),
-              ("players", "base", "real default 0"), ("players", "holiday", "text"),
-              ("players", "power", "integer"), ("players", "score", "real"),
-              ("players", "perf", "integer"), ("players", "unit", "text"),
-              ("pscores", "team_id", "integer"), ("pscores", "slot", "text"),
-              ("leagues", "join_code", "text"), ("leagues", "start_date", "text"),
-              ("leagues", "draft_state", "text default 'setup'"),
-              ("leagues", "draft_order", "text"), ("leagues", "draft_pick", "integer default 0"),
-              ("leagues", "owner_team", "integer"), ("leagues", "size", "integer default 4"),
-              ("leagues", "draft_deadline", "text"), ("leagues", "draft_at", "text")]
-
 def pos(s):
     return s if s in POSITIONS else "Tradition"
 
 # ---------- database ----------
+class HybridRow(dict):
+    """PostgreSQL row with sqlite3.Row-style name and numeric indexing."""
+    def __init__(self, names, values):
+        super().__init__(zip(names, values))
+        self._values = tuple(values)
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
+
+
+def hybrid_row(cursor):
+    # psycopg also asks for a row factory on UPDATE/DELETE statements with no result set.
+    if cursor.description is None:
+        return tuple
+    names = [column.name for column in cursor.description]
+    return lambda values: HybridRow(names, values)
+
+
+def _postgres_placeholders(sql):
+    """Translate SQLite qmark placeholders without touching quoted string literals."""
+    out, quote, i = [], None, 0
+    while i < len(sql):
+        ch = sql[i]
+        if quote:
+            out.append(ch)
+            if ch == quote:
+                if i + 1 < len(sql) and sql[i + 1] == quote:
+                    out.append(sql[i + 1])
+                    i += 1
+                else:
+                    quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+        elif ch == "?":
+            out.append("%s")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+class Database:
+    def __init__(self, connection):
+        self.connection = connection
+
+    def execute(self, sql, args=()):
+        sql = re.sub(r"\bifnull\s*\(", "COALESCE(", sql, flags=re.I)
+        sql = re.sub(
+            r"^\s*insert\s+or\s+replace\s+into\s+pscores",
+            "INSERT INTO pscores", sql, flags=re.I)
+        if re.match(r"^\s*insert\s+into\s+pscores", sql, re.I):
+            sql = sql.rstrip().rstrip(";") + (
+                " ON CONFLICT (player_id, round) DO UPDATE SET "
+                "raw=EXCLUDED.raw, eff=EXCLUDED.eff, "
+                "team_id=EXCLUDED.team_id, slot=EXCLUDED.slot")
+        sql = re.sub(
+            r"^\s*insert\s+or\s+replace\s+into\s+practice",
+            "INSERT INTO practice", sql, flags=re.I)
+        if re.match(r"^\s*insert\s+into\s+practice", sql, re.I):
+            sql = sql.rstrip().rstrip(";") + (
+                " ON CONFLICT (league_id, team_id) DO UPDATE SET state=EXCLUDED.state")
+        return self.connection.execute(_postgres_placeholders(sql), args or None)
+
+    def executemany(self, sql, seq):
+        cursor = self.connection.cursor()
+        cursor.executemany(_postgres_placeholders(sql), seq)
+        return cursor
+
+    def commit(self):
+        self.connection.commit()
+
+    def close(self):
+        self.connection.close()
+
+
 def db():
     if "db" not in g:
-        c = sqlite3.connect(DB_PATH, timeout=15)
-        c.row_factory = sqlite3.Row
-        c.execute("pragma journal_mode=wal")   # readers don't block the clock thread
-        c.executescript(SCHEMA)
-        for tbl, col, ddl in MIGRATIONS:
-            if col not in [r[1] for r in c.execute(f"pragma table_info({tbl})")]:
-                c.execute(f"alter table {tbl} add column {col} {ddl}")
-        v = c.execute("pragma user_version").fetchone()[0]
-        if v < 2:  # holidays used to be teams; now they're a label on the player
-            c.execute("update players set holiday=(select name from teams where teams.id=players.team_id) "
-                      "where holiday is null and team_id is not null")
-            c.execute("update players set team_id=null, slot=null")
-            c.execute("delete from teams")
-            c.execute("delete from games")
-        if v < 3:  # the old access code becomes the league code
-            c.execute("update leagues set code=join_code where join_code is not null and length(join_code)=6 "
-                      "and not exists (select 1 from leagues l2 where l2.code=leagues.join_code)")
-        if v < 4:
-            c.execute("pragma user_version=4")
-        c.commit()
-        g.db = c
+        database_url = os.environ.get("DATABASE_URL")
+        if not database_url:
+            raise RuntimeError(
+                "DATABASE_URL is missing. Add your Supabase PostgreSQL connection string "
+                "to the environment before starting the app.")
+        connection = psycopg.connect(
+            database_url, connect_timeout=10, row_factory=hybrid_row)
+        g.db = Database(connection)
     return g.db
+
 
 @app.teardown_appcontext
 def close_db(_):
@@ -193,14 +224,24 @@ def close_db(_):
     if d:
         d.close()
 
+
 def q(sql, args=(), one=False):
     rows = db().execute(sql, args).fetchall()
     return (rows[0] if rows else None) if one else rows
 
+
 def ex(sql, args=()):
-    cur = db().execute(sql, args)
+    match = re.match(r"\s*insert\s+into\s+([a-z_]+)", sql, re.I)
+    if match and match.group(1).lower() in {
+        "leagues", "teams", "players", "games", "moves", "trades"
+    } and " returning " not in sql.lower():
+        cur = db().execute(sql.rstrip().rstrip(";") + " RETURNING id", args)
+        row = cur.fetchone()
+        db().commit()
+        return row["id"] if row else None
+    db().execute(sql, args)
     db().commit()
-    return cur.lastrowid
+    return None
 
 # ---------- auth ----------
 def valid_pin(p):
@@ -684,7 +725,8 @@ def start_ticker():
         _ticker_started = True
         threading.Thread(target=ticker, daemon=True).start()
 
-if os.environ.get("FANTASY_TICKER") == "1":   # e.g. under gunicorn
+if os.environ.get("FANTASY_TICKER") == "1" and not os.environ.get("VERCEL"):
+    # Vercel Functions are request-driven; do not start a background thread there.
     start_ticker()
 
 # ---------- matchup views ----------

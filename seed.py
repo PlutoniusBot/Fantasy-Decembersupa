@@ -33,7 +33,7 @@ def main(code):
                 app.ex("update players set position=?, power=?, slot=null, unit=? where id=?", (position, power, unit, row["id"]))
                 updated += 1
             elif row:
-                app.ex("update players set power=ifnull(power, ?), unit=? where id=?", (power, unit, row["id"]))
+                app.ex("update players set power=coalesce(power, ?), unit=? where id=?", (power, unit, row["id"]))
                 updated += 1
             else:
                 app.ex("insert into players(league_id,name,holiday,position,power,unit) values(?,?,?,?,?,?)",
