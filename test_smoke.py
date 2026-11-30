@@ -1,10 +1,9 @@
 """End-to-end smoke test: run with `python test_smoke.py` (CI does this on every push)."""
-import os, re, sys, tempfile
+import os, re, sys
 from datetime import datetime, timedelta
 
-tmp = tempfile.mkdtemp()
-os.environ["FANTASY_DATA"] = tmp
-os.environ["FANTASY_DB"] = os.path.join(tmp, "test.db")
+if not os.environ.get("DATABASE_URL"):
+    sys.exit("Set DATABASE_URL to a disposable PostgreSQL test database before running this test.")
 import app  # noqa: E402
 
 EST = app.EST
@@ -204,9 +203,8 @@ for u in ["", "/roster", "/matchup", "/last", "/pool", "/trades", "/standings", 
     check(f"page {u or '/'} loads", owner.get(L + u).status_code == 200)
 
 check("health check endpoint answers", owner.get("/healthz").get_data(as_text=True) == "ok")
-check("render.yaml has the disk, health check and clock settings",
-      all(x in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "render.yaml")).read()
-          for x in ["healthCheckPath: /healthz", "mountPath: /var/data", "FANTASY_TICKER", "generateValue: true", "--workers 1"]))
+check("Supabase schema file exists", os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "supabase", "schema.sql")))
+check("application reads DATABASE_URL", "DATABASE_URL" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.py")).read())
 
 print(f"\n{len(fails)} failed")
 sys.exit(1 if fails else 0)
