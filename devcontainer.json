@@ -1,9 +1,8 @@
 {
-  "name": "Fantasy League",
+  "name": "Fantasy December",
   "image": "mcr.microsoft.com/devcontainers/python:3.12",
   "postCreateCommand": "pip install -r requirements.txt",
-  "containerEnv": { "HOST": "0.0.0.0", "FANTASY_DATA": "/workspaces/data" },
-  "postStartCommand": "mkdir -p /workspaces/data",
+  "containerEnv": { "HOST": "0.0.0.0" },
   "forwardPorts": [5000],
-  "portsAttributes": { "5000": { "label": "Fantasy League", "onAutoForward": "openBrowser" } }
+  "portsAttributes": { "5000": { "label": "Fantasy December", "onAutoForward": "openBrowser" } }
 }
