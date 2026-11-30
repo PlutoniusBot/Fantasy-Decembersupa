@@ -226,7 +226,7 @@ def q(sql, args=(), one=False):
 
 
 def ex(sql, args=()):
-    match = re.match(r"\\s*insert\\s+into\\s+([a-z_]+)", sql, re.I)
+    match = re.match(r"\s*insert\s+into\s+([a-z_]+)", sql, re.I)
     if match and match.group(1).lower() in {
         "leagues", "teams", "players", "games", "moves", "trades"
     } and " returning " not in sql.lower():
