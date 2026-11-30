@@ -114,3 +114,15 @@ alter table public.leagues
 alter table public.leagues
   add constraint leagues_owner_team_fkey
   foreign key (owner_team) references public.teams(id) on delete set null;
+
+-- The browser must never read these tables directly. The Flask server connects
+-- using the private database URL; leave RLS enabled with no anon/authenticated policies.
+alter table public.leagues enable row level security;
+alter table public.teams enable row level security;
+alter table public.players enable row level security;
+alter table public.games enable row level security;
+alter table public.pscores enable row level security;
+alter table public.moves enable row level security;
+alter table public.trades enable row level security;
+alter table public.lineups enable row level security;
+alter table public.practice enable row level security;
