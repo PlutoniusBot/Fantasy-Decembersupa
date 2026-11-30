@@ -204,9 +204,12 @@ for u in ["", "/roster", "/matchup", "/last", "/pool", "/trades", "/standings", 
     check(f"page {u or '/'} loads", owner.get(L + u).status_code == 200)
 
 check("health check endpoint answers", owner.get("/healthz").get_data(as_text=True) == "ok")
-check("render.yaml has the disk, health check and clock settings",
-      all(x in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "render.yaml")).read()
-          for x in ["healthCheckPath: /healthz", "mountPath: /var/data", "FANTASY_TICKER", "generateValue: true", "--workers 1"]))
+render_config = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "render.yaml")).read()
+check("render.yaml has Supabase, health check and clock settings",
+      all(x in render_config for x in [
+          "healthCheckPath: /healthz", "DATABASE_URL", "FANTASY_TICKER",
+          "generateValue: true", "--workers 1"
+      ]) and "mountPath: /var/data" not in render_config)
 
 print(f"\n{len(fails)} failed")
 sys.exit(1 if fails else 0)
