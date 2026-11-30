@@ -3,9 +3,26 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: fantasy_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fantasy_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     strategy:
       matrix:
         python-version: ["3.9", "3.12"]
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/fantasy_test
+      SECRET_KEY: ci-only-test-secret
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
