@@ -1570,6 +1570,30 @@ def league(code):
                 deadline=fmt(dl) if dl else None, draft_at=when_text(l["draft_at"]),
                 draft_at_val=datetime.fromisoformat(l["draft_at"]).strftime("%Y-%m-%dT%H:%M") if l["draft_at"] else "")
 
+@app.route("/l/<code>/owner/players", methods=["GET", "POST"])
+def owner_players(code):
+    l = need_owner(code)
+    if request.method == "POST":
+        pid = request.form.get("player_id", type=int)
+        position = request.form.get("position", "")
+        power = request.form.get("power", type=int)
+        p = q("select * from players where id=? and league_id=?", (pid, l["id"]), one=True)
+        if not p:
+            abort(404)
+        if position not in POSITIONS or power is None or not 0 <= power <= 7:
+            flash("Choose a valid position and a power level from 0 to 7.")
+            return redirect(f"/l/{code}/owner/players")
+        if position != pos(p["position"]):
+            # Position changes can invalidate saved lineup slots.
+            ex("update players set position=?, power=?, slot='bench' where id=?", (position, power, pid))
+            ex("update lineups set slot='bench' where player_id=?", (pid,))
+        else:
+            ex("update players set power=? where id=?", (power, pid))
+        flash("Player updated: " + p["name"] + " (" + position + ", power " + str(power) + ").")
+        return redirect(f"/l/{code}/owner/players")
+    rows = q("select p.*, t.name tname from players p left join teams t on t.id=p.team_id where p.league_id=? order by p.name", (l["id"],))
+    return page(OWNER_PLAYERS, l, "league", rows=rows, positions=POSITIONS)
+
 # ---------- templates ----------
 LAYOUT = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
@@ -1951,6 +1975,19 @@ SIM = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 {% for g in r.games %}<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0"><span>{{ g.a }}</span><b>{% if g.b %}{{ '%g'|format(g.sa) }} to {{ '%g'|format(g.sb) }}{% else %}bye{% endif %}</b><span>{{ g.b or '' }}</span></div>{% endfor %}</div>{% endfor %}</div>
 {% endblock %}"""
 
+OWNER_PLAYERS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
+<h1>Manage players</h1>{% include 'tabs' %}
+<div class=card><p class=muted>Only the league owner can change these settings. Power must be from 0 to 7. Changing a player position moves them to the bench so their team can set a valid lineup again.</p>
+<div class="scroll"><table>
+<tr><th>Player</th><th>Team</th><th>Position</th><th>Power</th><th></th></tr>
+{% for p in rows %}<tr>
+<td><form id="edit-{{ p.id }}" method=post action="/l/{{ l.code }}/owner/players"><input type=hidden name=player_id value="{{ p.id }}">{{ p.name }}</form></td>
+<td>{{ p.tname or 'Free agent' }}</td>
+<td><select form="edit-{{ p.id }}" name=position>{% for x in positions %}<option value="{{ x }}" {{ 'selected' if (p.position or 'Tradition')==x }}>{{ x }}</option>{% endfor %}</select></td>
+<td><select form="edit-{{ p.id }}" name=power>{% for n in range(8) %}<option value="{{ n }}" {{ 'selected' if (p.power if p.power is not none else 3)==n }}>{{ n }}</option>{% endfor %}</select></td>
+<td><button form="edit-{{ p.id }}">Save</button></td></tr>{% endfor %}
+</table></div></div>
+{% endblock %}"""
 VALUES = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <h1>Player values</h1>{% include 'tabs' %}<p class=muted>Only you can see this page. Performance and Score are this matchup's rolls.</p>
 <div class="card scroll tall" style="max-height:700px"><table>
@@ -1984,7 +2021,8 @@ LEAGUE = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
     <button>Save</button>{% if draft_at %}<button class=ghost name=clear value=1 formnovalidate>Clear</button>{% endif %}</form>
   <p class=muted>{{ 'Scheduled for ' ~ draft_at ~ '.' if draft_at else 'Not scheduled, so it starts by itself when the league is full.' }} The draft needs at least 4 teams.</p>
   {% else %}<p class=muted>The draft has {{ 'started' if l.draft_state=='live' else 'finished' }}.{% if l.draft_state=='live' %} <a href="/l/{{ l.code }}/draft">Open the draft board</a> to pick for the team on the clock.{% endif %}</p>{% endif %}</div>
-<div class=card><p class=muted>Everything else is automatic. You can also veto trades (see Trades) and look at the hidden player values.</p>
+<div class=card><p class=muted>Manage player power levels and positions, veto trades, and view hidden player values.</p>
+  <a class="btn ghost" href="/l/{{ l.code }}/owner/players">Manage player positions &amp; power</a>
   <form method=get action="/l/{{ l.code }}/values" style="display:inline"><button class=ghost>Show player values</button></form>
   <form method=post action="/l/{{ l.code }}/practice-season" style="display:inline"><button class=ghost>Run a practice season</button></form>
   <p class=muted>A practice season is a fake, simulated season. It never changes your real league.</p></div></section>
