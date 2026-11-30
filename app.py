@@ -1566,6 +1566,9 @@ def league(code):
 # ---------- templates ----------
 LAYOUT = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
+<meta name=theme-color content="#1f5c3f">
+<link rel=manifest href="/static/manifest.webmanifest">
+<link rel=apple-touch-icon href="/static/icon.svg">
 <title>{% block title %}Fantasy League{% endblock %}</title>{% block head %}{% endblock %}
 <style>
 :root{--ink:#16231d;--field:#1f5c3f;--chalk:#f3f5f1;--line:#cdd6cf;--gold:#e0a526;--bad:#a63a2b}
@@ -1603,9 +1606,40 @@ form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .bar{height:14px;background:var(--field);border-radius:3px}
 .win{color:var(--field);font-weight:700}
 </style></head><body>
-<header><a href="/">Fantasy League</a><span>{% block nav %}{% endblock %}</span></header>
+<header><a href="/">Fantasy League</a><span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class=ghost id=install-app type=button>＋ Add to Home Screen</button>{% block nav %}{% endblock %}</span></header>
 <main>{% for m in get_flashed_messages() %}<div class=flash>{{ m }}</div>{% endfor %}
-{% block body %}{% endblock %}</main></body></html>"""
+{% block body %}{% endblock %}</main>
+<script>
+(() => {
+  const button = document.getElementById("install-app");
+  if (!button) return;
+  let installPrompt = null;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const isStandalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if (isStandalone) { button.hidden = true; return; }
+  window.addEventListener("beforeinstallprompt", event => {
+    event.preventDefault();
+    installPrompt = event;
+  });
+  button.addEventListener("click", async () => {
+    if (isIOS) {
+      alert("To add Fantasy League on iPhone or iPad:\\n1. Open this page in Safari.\\n2. Tap the Share button.\\n3. Choose Add to Home Screen.\\n4. Tap Add.");
+      return;
+    }
+    if (installPrompt) {
+      installPrompt.prompt();
+      await installPrompt.userChoice;
+      installPrompt = null;
+    } else {
+      alert("Open your browser menu and choose Install app or Add to Home Screen, if available.");
+    }
+  });
+  window.addEventListener("appinstalled", () => { button.hidden = true; });
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => navigator.serviceWorker.register("/static/service-worker.js").catch(() => {}));
+  }
+})();
+</script></body></html>"""
 
 MACROS = """{% macro pl(code, id, name) %}<a href="/l/{{ code }}/player/{{ id }}">{{ name }}</a>{% endmacro %}
 {% macro mview(code, v) %}{% from 'm' import pl %}
