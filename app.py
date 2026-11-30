@@ -1594,6 +1594,33 @@ def owner_players(code):
     rows = q("select p.*, t.name tname from players p left join teams t on t.id=p.team_id where p.league_id=? order by p.name", (l["id"],))
     return page(OWNER_PLAYERS, l, "league", rows=rows, positions=POSITIONS)
 
+@app.route("/l/<code>/owner/players/replace", methods=["POST"])
+def replace_owner_player_pool(code):
+    l = need_owner(code)
+    if l["draft_state"] != "setup":
+        flash("The player pool can only be replaced before the draft starts.")
+        return redirect(f"/l/{code}/owner/players")
+    assigned = q(
+        "select count(*) as n from players where league_id=? "
+        "and (team_id is not null or slot is not null)",
+        (l["id"],), one=True)
+    if assigned and assigned["n"]:
+        flash("Player pool not changed: at least one player is assigned to a team or roster slot.")
+        return redirect(f"/l/{code}/owner/players")
+    players = list(all_players())
+    if len(players) != 227:
+        flash(f"Player pool not changed: expected 227 players, found {len(players)}.")
+        return redirect(f"/l/{code}/owner/players")
+    ex("delete from players where league_id=?", (l["id"],))
+    db().executemany(
+        "insert into players(league_id,name,holiday,position,power,unit) values(?,?,?,?,?,?)",
+        [(l["id"], name, holiday, position, power, "|".join(units_for(name)))
+         for holiday, name, position, power in players])
+    db().commit()
+    flash("Player pool replaced with all 227 players from the new list.")
+    return redirect(f"/l/{code}/owner/players")
+
+
 # ---------- templates ----------
 LAYOUT = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
@@ -1978,6 +2005,10 @@ SIM = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 OWNER_PLAYERS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <h1>Manage players</h1>{% include 'tabs' %}
 <div class=card><p class=muted>Only the league owner can change these settings. Power must be from 0 to 7. Changing a player position moves them to the bench so their team can set a valid lineup again.</p>
+<form method=post action="/l/{{ l.code }}/owner/players/replace" onsubmit="return confirm('Replace the entire player pool with the new 227-player list? This removes the current free-agent players and their saved player scores/lineups. It only works before the draft and when nobody is rostered.')">
+  <button class=danger>Replace player pool with new list</button>
+</form>
+<p class=muted>This replaces the old pool with the exact 227-player list. It is available only before the draft and when no players are assigned to teams.</p>
 <div class="scroll"><table>
 <tr><th>Player</th><th>Team</th><th>Position</th><th>Power</th><th></th></tr>
 {% for p in rows %}<tr>
