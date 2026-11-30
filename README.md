@@ -19,7 +19,8 @@ and run practice drafts/seasons.
    connection string for a long-running Flask server. Copy the URI and replace its password
    placeholder with your database password.
 5. Set the app environment variables below. Keep `DATABASE_URL` private; never commit it,
-   put it in browser JavaScript, or share it publicly.
+   put it in browser JavaScript, or share it publicly. Row-level security is enabled on the
+   tables with no public client policies: the Flask server is the only intended database client.
 
 ## Run locally
 
