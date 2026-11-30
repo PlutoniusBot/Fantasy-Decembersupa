@@ -130,7 +130,10 @@ if alpha:
 bad = mgrs["Ann"].post(L + "/trade/propose", data={"to_team": di, "give": [dp[0]["id"]], "get": [dp[1]["id"]]}, follow_redirects=True)
 check("can't offer a player you don't own", "only trade away players who are on your team" in bad.get_data(as_text=True))
 # owner veto of a pending trade
-a2 = rows("select id from players where team_id=? limit 1 offset 3", ann)[0]["id"]; d2 = rows("select id from players where team_id=? limit 1 offset 3", di)[0]["id"]
+# Explicitly choose a non-Alpha outgoing player so the Alpha-warning branch
+# doesn't turn this veto/cancellation test into an unrelated redirect.
+a2 = rows("select id from players where team_id=? and position!='Alpha' order by id limit 1", ann)[0]["id"]
+d2 = rows("select id from players where team_id=? order by id limit 1", di)[0]["id"]
 mgrs["Ann"].post(L + "/trade/propose", data={"to_team": di, "give": [a2], "get": [d2]})
 t2 = rows("select * from trades order by id desc")[0]["id"]
 mgrs["Bo"].post(f"{L}/trade/{t2}/veto")
