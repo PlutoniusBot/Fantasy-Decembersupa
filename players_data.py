@@ -244,7 +244,13 @@ PLAYERS = {
     ],
 }
 
-POSITIONS = ["Alpha","Alpha","Alpha","Alpha","Alpha","Support","Support","Support","Support","Support","Support","Support","Support","Support","Support","Support","Support","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Worker","Prospect","Prospect","Prospect","Prospect","Prospect","Prospect","Prospect","Prospect","Prospect","Prospect","Tradition","Tradition","Tradition","Tradition","Tradition","Tradition","Tradition","Tradition","Tradition","Tradition","Tradition","Tradition"]
+POSITION_COUNTS = {"Alpha": 5, "Support": 12, "Worker": 18, "Prospect": 10, "Tradition": 12}
+POSITIONS = []
+while any(POSITION_COUNTS.values()):
+    for position in ("Alpha", "Support", "Worker", "Prospect", "Tradition"):
+        if POSITION_COUNTS[position]:
+            POSITIONS.append(position)
+            POSITION_COUNTS[position] -= 1
 
 def all_players():
     """Yield (holiday, player name, position, starting power) rows."""
