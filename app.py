@@ -31,6 +31,13 @@ def _secret():
 
 app = Flask(__name__)
 app.secret_key = _secret()
+
+@app.route("/service-worker.js")
+def service_worker():
+    response = app.send_static_file("service-worker.js")
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or os.environ.get("VERCEL")))   # secure cookies on hosted HTTPS deployments
 
