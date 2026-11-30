@@ -27,8 +27,26 @@ L = "/l/123456"
 owner = app.app.test_client()
 r = owner.post("/create", data={"code": "123456", "name": "Test", "pin": "1234", "team": "Ann", "team_pin": "1111", "size": "4"})
 check("create league (and its team)", r.status_code == 302 and len(rows("select * from teams")) == 1)
-check("new league seeded with players", len(rows("select * from players")) == 228)
+check("new league seeded with 227 players", len(rows("select * from players")) == 227)
 check("every player has 2+ activities", all(len(p["unit"].split("|")) >= 2 for p in rows("select unit from players")))
+
+# Regression: an old owner position edit could mark an unassigned free agent as
+# slot='bench'. That stale marker must not block replacement of an undrafted pool.
+free = rows("select id, position from players where team_id is null limit 1")[0]
+new_position = "Support" if free["position"] != "Support" else "Worker"
+owner.post(L + "/owner/players", data={
+    "player_id": free["id"], "position": new_position, "power": "3"
+})
+free_after = rows("select team_id, slot from players where id=?", free["id"])[0]
+check("editing a free agent does not give them a roster slot",
+      free_after["team_id"] is None and free_after["slot"] is None)
+with app.app.app_context():
+    app.ex("update players set slot='bench' where id=?", (free["id"],))
+replace = owner.post(L + "/owner/players/replace", follow_redirects=True)
+check("legacy bench markers do not block pool replacement",
+      "Player pool replaced with all 227 players" in replace.get_data(as_text=True)
+      and len(rows("select * from players")) == 227)
+
 mgrs = {"Ann": owner}
 for name, pin in [("Bo", "2222"), ("Cy", "3333"), ("Di", "4444")]:
     c = app.app.test_client()
@@ -38,6 +56,10 @@ ids = {t["name"]: t["id"] for t in rows("select * from teams")}
 app.NOW_OVERRIDE = datetime(2026, 11, 28, 12, tzinfo=EST)
 owner.get(L)
 check("draft starts by itself when the league is full", rows("select draft_state s from leagues")[0]["s"] == "live")
+blocked = owner.post(L + "/owner/players/replace", follow_redirects=True)
+check("player pool replacement is blocked after draft start",
+      "can only be replaced before the draft starts" in blocked.get_data(as_text=True)
+      and len(rows("select * from players")) == 227)
 late = app.app.test_client()
 late.post(L + "/team/join", data={"name": "Late", "pin": "9999"})
 check("no teams can be added after the draft starts", not rows("select * from teams where name='Late'"))

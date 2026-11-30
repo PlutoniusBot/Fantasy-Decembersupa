@@ -1584,9 +1584,15 @@ def owner_players(code):
             flash("Choose a valid position and a power level from 0 to 7.")
             return redirect(f"/l/{code}/owner/players")
         if position != pos(p["position"]):
-            # Position changes can invalidate saved lineup slots.
-            ex("update players set position=?, power=?, slot='bench' where id=?", (position, power, pid))
-            ex("update lineups set slot='bench' where player_id=?", (pid,))
+            # Only rostered players need to be benched when their position changes.
+            if p["team_id"] is not None:
+                ex("update players set position=?, power=?, slot='bench' where id=?", (position, power, pid))
+                ex("update lineups set slot='bench' where player_id=?", (pid,))
+            else:
+                # Free agents must remain unassigned; old versions incorrectly marked
+                # them as bench players, which is not a team assignment.
+                ex("update players set position=?, power=?, slot=null where id=?", (position, power, pid))
+                ex("delete from lineups where player_id=?", (pid,))
         else:
             ex("update players set power=? where id=?", (power, pid))
         flash("Player updated: " + p["name"] + " (" + position + ", power " + str(power) + ").")
@@ -1600,23 +1606,31 @@ def replace_owner_player_pool(code):
     if l["draft_state"] != "setup":
         flash("The player pool can only be replaced before the draft starts.")
         return redirect(f"/l/{code}/owner/players")
+    # team_id is the authoritative roster assignment. A non-null slot can
+    # simply be a stale/legacy bench marker on an unassigned free agent.
     assigned = q(
-        "select count(*) as n from players where league_id=? "
-        "and (team_id is not null or slot is not null)",
+        "select count(*) as n from players where league_id=? and team_id is not null",
         (l["id"],), one=True)
     if assigned and assigned["n"]:
-        flash("Player pool not changed: at least one player is assigned to a team or roster slot.")
+        flash(f"Player pool not changed: {assigned['n']} players are still assigned to teams.")
         return redirect(f"/l/{code}/owner/players")
     players = list(all_players())
     if len(players) != 227:
         flash(f"Player pool not changed: expected 227 players, found {len(players)}.")
         return redirect(f"/l/{code}/owner/players")
-    ex("delete from players where league_id=?", (l["id"],))
-    db().executemany(
-        "insert into players(league_id,name,holiday,position,power,unit) values(?,?,?,?,?,?)",
-        [(l["id"], name, holiday, position, power, "|".join(units_for(name)))
-         for holiday, name, position, power in players])
-    db().commit()
+    # Delete and rebuild in one transaction so a failed insert cannot leave
+    # the league with an empty or partially rebuilt player pool.
+    database = db()
+    try:
+        database.execute("delete from players where league_id=?", (l["id"],))
+        database.executemany(
+            "insert into players(league_id,name,holiday,position,power,unit) values(?,?,?,?,?,?)",
+            [(l["id"], name, holiday, position, power, "|".join(units_for(name)))
+             for holiday, name, position, power in players])
+        database.commit()
+    except Exception:
+        database.connection.rollback()
+        raise
     flash("Player pool replaced with all 227 players from the new list.")
     return redirect(f"/l/{code}/owner/players")
 
