@@ -1331,7 +1331,7 @@ def secret_points(code):
                     db().execute(
                         "insert into public.team_week_bonuses(league_id,team_id,round,points) values(?,?,?,?) "
                         "on conflict (league_id,team_id,round) do update "
-                        "set points=public.team_week_bonuses.points + excluded.points",
+                        "set points=team_week_bonuses.points + excluded.points",
                         (l["id"], tid, nr, points))
                     db().commit()
                     flash(f"Added {points:g} points to {team['name']} for matchup {nr}.")
@@ -2127,7 +2127,7 @@ VALUES = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 </table></div>{% endblock %}"""
 
 SECRET_POINTS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
-<h1> </h1>
+<h1>Team points</h1>
 {% if nr %}
 <div class=card>
   <form method=post class=row>
