@@ -99,6 +99,14 @@ create table if not exists public.practice (
   primary key (league_id, team_id)
 );
 
+create table if not exists public.team_week_bonuses (
+  league_id bigint not null references public.leagues(id) on delete cascade,
+  team_id bigint not null references public.teams(id) on delete cascade,
+  round integer not null,
+  points double precision not null default 0,
+  primary key (league_id, team_id, round)
+);
+
 create index if not exists idx_teams_league on public.teams(league_id);
 create index if not exists idx_players_league on public.players(league_id);
 create index if not exists idx_players_team on public.players(team_id);
@@ -126,3 +134,4 @@ alter table public.moves enable row level security;
 alter table public.trades enable row level security;
 alter table public.lineups enable row level security;
 alter table public.practice enable row level security;
+alter table public.team_week_bonuses enable row level security;

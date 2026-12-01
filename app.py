@@ -415,12 +415,41 @@ def drift_power(lid):
         if new != power_of(p):
             ex("update players set power=? where id=?", (new, p["id"]))
 
+_TEAM_BONUS_TABLE_READY = False
+
+def ensure_team_bonus_table():
+    """Create the additive bonus table on first use; never rewrites existing league data."""
+    global _TEAM_BONUS_TABLE_READY
+    if _TEAM_BONUS_TABLE_READY:
+        return
+    database = db()
+    database.execute("""
+        create table if not exists public.team_week_bonuses (
+            league_id bigint not null references public.leagues(id) on delete cascade,
+            team_id bigint not null references public.teams(id) on delete cascade,
+            round integer not null,
+            points double precision not null default 0,
+            primary key (league_id, team_id, round)
+        )
+    """)
+    database.execute("alter table public.team_week_bonuses enable row level security")
+    database.commit()
+    _TEAM_BONUS_TABLE_READY = True
+
+def team_bonus(lid, tid, r):
+    ensure_team_bonus_table()
+    row = q("select points from public.team_week_bonuses where league_id=? and team_id=? and round=?",
+            (lid, tid, r), one=True)
+    return float(row["points"] or 0) if row else 0.0
+
 def team_score(tid, l=None, r=None):
     """Starters only; the bench never counts. With l and r: only scores already released."""
     total = 0.0
     for p in q(f"select * from players where team_id=? and {STARTER}", (tid,)):
         if l is None or released(l, p, r):
             total += gain(p)
+    if l is not None and r is not None:
+        total += team_bonus(l["id"], tid, r)
     return total
 
 def season_totals(l, nr):
@@ -566,7 +595,7 @@ def finalize_round(l, r):
         return
     for gm in q("select * from games where league_id=? and round=?", (lid, r)):
         ex("update games set score_a=?, score_b=?, final=1 where id=?",
-           (team_score(gm["a"]), team_score(gm["b"]) if gm["b"] else 0, gm["id"]))
+           (team_score(gm["a"], l, r), team_score(gm["b"], l, r) if gm["b"] else 0, gm["id"]))
     for p in q("select * from players where league_id=?", (lid,)):
         ex("insert or replace into pscores(player_id,round,raw,eff,team_id,slot) values(?,?,?,?,?,?)",
            (p["id"], r, p["perf"] or 0, gain(p), p["team_id"], p["slot"]))
@@ -762,6 +791,10 @@ def matchup_view(l, gm):
                     total += gain(p); proj += gain(p)
                 else:
                     proj += pr; var += range_sd(p) ** 2
+        if not final:
+            bonus = team_bonus(l["id"], tid, r)
+            total += bonus
+            proj += bonus
         rows = [{"id": p["id"], "name": p["name"], "position": p["position"] or "Tradition",
                  "holiday": p["holiday"] or "", "proj": pr, "actual": v, "note": note,
                  "did": did(p, v) if v is not None else ""}
@@ -1272,6 +1305,45 @@ def values(code):
     rows = [dict(p, pw=power_of(p), plays=max(0, min(7, power_of(p) + (p["perf"] or 0)))) for p in rows]
     return page(VALUES, l, "league", rows=rows)
 
+@app.route("/l/<code>/secret-points", methods=["GET", "POST"])
+def secret_points(code):
+    l = league_or_404(code)
+    ensure_team_bonus_table()
+    nr = next_round(l)
+    if request.method == "POST":
+        tid = request.form.get("team_id", type=int)
+        points = request.form.get("points", type=float)
+        team = q("select * from teams where id=? and league_id=?", (tid, l["id"]), one=True) if tid else None
+        if not team or points is None or not math.isfinite(points) or not 0 < points <= 1000:
+            flash("Choose a team and enter a positive amount up to 1,000 points.")
+        elif nr is None:
+            flash("There is no current matchup to add points to.")
+        else:
+            game = q("select id, a, b from games where league_id=? and round=? and final=0 and (a=? or b=?)",
+                     (l["id"], nr, tid, tid), one=True)
+            if not game or game["b"] is None:
+                flash("That team has a bye this matchup.")
+            else:
+                points = round(points, 1)
+                if points <= 0:
+                    flash("Enter at least 0.1 points.")
+                else:
+                    db().execute(
+                        "insert into public.team_week_bonuses(league_id,team_id,round,points) values(?,?,?,?) "
+                        "on conflict (league_id,team_id,round) do update "
+                        "set points=team_week_bonuses.points + excluded.points",
+                        (l["id"], tid, nr, points))
+                    db().commit()
+                    flash(f"Added {points:g} points to {team['name']} for matchup {nr}.")
+        return redirect(f"/l/{code}/secret-points")
+    if nr is None:
+        rows = []
+    else:
+        rows = q("select t.id,t.name,coalesce(b.points,0) points from teams t "
+                 "left join public.team_week_bonuses b on b.league_id=t.league_id and b.team_id=t.id and b.round=? "
+                 "where t.league_id=? order by t.name", (nr, l["id"]))
+    return page(SECRET_POINTS, l, "league", rows=rows, nr=nr)
+
 # ---------- practice draft (everyone, before the real draft) ----------
 def pd_load(l, tid):
     row = q("select state from practice where league_id=? and team_id=?", (l["id"], tid), one=True)
@@ -1454,7 +1526,7 @@ def top_scorers(l):
 def home():
     l = q("select * from leagues where code=?", (session.get("last", ""),), one=True)
     top, label = top_scorers(l) if l else ([], "")
-    return render_template_string(HOME, top=top, label=label)
+    return render_template_string(HOME, top=top, label=label, secret_code=l["code"] if l else "")
 
 @app.post("/create")
 def create():
@@ -1681,7 +1753,7 @@ form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 <header><a href="/">December Draft</a><span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class=ghost id=install-app type=button>＋ Add to Home Screen</button>{% block nav %}{% endblock %}</span></header>
 <main>{% for m in get_flashed_messages() %}<div class=flash>{{ m }}</div>{% endfor %}
 {% block body %}{% endblock %}</main>
-<dialog id=install-help style="max-width:390px;width:calc(100% - 32px);border:0;border-radius:12px;padding:22px;box-shadow:0 12px 45px #0005;color:var(--ink)">
+<dialog id=install-help style="position:relative;max-width:390px;width:calc(100% - 32px);border:0;border-radius:12px;padding:22px;box-shadow:0 12px 45px #0005;color:var(--ink)" data-secret-code="{{ l.code if l is defined else (secret_code|default('')) }}">
   <h2 style="margin-top:0">Add December Draft</h2>
   <p>To put December Draft on your home screen:</p>
   <ol style="padding-left:22px">
@@ -1692,6 +1764,7 @@ form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   </ol>
   <p class=muted>If you don't see Share, open your browser's menu (⋯) and look for <b>Add to Home Screen</b> or <b>Install app</b>.</p>
   <form method=dialog style="text-align:right"><button>Got it</button></form>
+  <div id=secret-tap-zone aria-hidden=true style="position:absolute;left:0;bottom:0;width:48px;height:48px;z-index:5"></div>
 </dialog>
 <script>
 (() => {
@@ -1701,6 +1774,17 @@ form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
     if (typeof dialog.showModal === "function") dialog.showModal();
     else alert("To add December Draft: tap Share, tap More if shown, choose Add to Home Screen, then tap Add. If Share is unavailable, open your browser menu and look for Add to Home Screen or Install app.");
   });
+  const secretZone = document.getElementById("secret-tap-zone");
+  if (secretZone && dialog) {
+    let taps = 0;
+    secretZone.addEventListener("click", () => {
+      taps += 1;
+      if (taps >= 6) {
+        const code = dialog.dataset.secretCode;
+        if (code) window.location.assign("/l/" + encodeURIComponent(code) + "/secret-points");
+      }
+    });
+  }
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(() => {}));
   }
@@ -2042,6 +2126,25 @@ VALUES = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <td class=n>{{ p.plays }}</td><td class=n>{{ '%g'|format(p.score) if p.score is not none else '' }}</td></tr>{% endfor %}
 </table></div>{% endblock %}"""
 
+SECRET_POINTS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
+<h1>Team points</h1>
+{% if nr %}
+<div class=card>
+  <form method=post class=row>
+    <select name=team_id required aria-label="Team">
+      {% for t in rows %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+    </select>
+    <input type=number name=points min=0.1 max=1000 step=0.1 placeholder="Points to add" required aria-label="Points to add">
+    <button>Add points</button>
+  </form>
+  <div class=scroll><table>
+    <tr><th>Team</th><th class=n>Added this matchup</th></tr>
+    {% for t in rows %}<tr><td>{{ t.name }}</td><td class=n>{{ '%g'|format(t.points) }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+{% else %}<div class=card><p class=muted>No current matchup is available.</p></div>{% endif %}
+{% endblock %}"""
+
 LEAGUE = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <h1>{{ l.name }}</h1>
 <p class=muted>League code <span class=code>{{ l.code }}</span>. Share it so others can join. {{ teams|length }} of {{ size }} teams.</p>
@@ -2073,7 +2176,7 @@ LEAGUE = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
   <p class=muted>A practice season is a fake, simulated season. It never changes your real league.</p></div></section>
 {% endif %}{% endblock %}"""
 
-app.jinja_loader = DictLoader({"layout": LAYOUT, "tabs": TABS, "m": MACROS})
+app.jinja_loader = DictLoader({"layout": LAYOUT, "tabs": TABS, "m": MACROS, "secret-points": SECRET_POINTS})
 
 if __name__ == "__main__":
     start_ticker()  # finalizes matchups and runs the draft clock on time
