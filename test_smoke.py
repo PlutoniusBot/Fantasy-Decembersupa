@@ -75,6 +75,34 @@ check("lineups filled automatically", all(len(rows("select id from players where
 start = rows("select start_date s from leagues")[0]["s"]
 check("season starts Dec 1", start == "2026-12-01")
 
+# ---- hidden current-week team points ----
+app.NOW_OVERRIDE = datetime(2026, 12, 1, 12, tzinfo=EST)
+bo = ids["Bo"]
+bonus_game = rows("select * from games where league_id=(select id from leagues where code='123456') and round=1 and (a=? or b=?)", bo, bo)[0]
+with app.app.app_context():
+    bonus_league = app.q("select * from leagues where code='123456'", one=True)
+    before_bonus_view = app.matchup_view(bonus_league, bonus_game)
+    bonus_base_score = app.team_score(bo)
+    before_player_scores = rows("select sum(score) s from players where league_id=?", bonus_league["id"])[0]["s"]
+bonus_page = mgrs["Bo"].get(L + "/secret-points")
+check("hidden team-points page loads", bonus_page.status_code == 200 and "Points to add" in bonus_page.get_data(as_text=True))
+mgrs["Bo"].post(L + "/secret-points", data={"team_id": str(bo), "points": "12.5"})
+mgrs["Bo"].post(L + "/secret-points", data={"team_id": str(bo), "points": "2.5"})
+with app.app.app_context():
+    bonus_value = app.team_bonus(bonus_league["id"], bo, 1)
+    after_bonus_view = app.matchup_view(bonus_league, bonus_game)
+    before_sides = {x["tid"]: x for x in before_bonus_view["sides"]}
+    after_sides = {x["tid"]: x for x in after_bonus_view["sides"]}
+    after_player_scores = rows("select sum(score) s from players where league_id=?", bonus_league["id"])[0]["s"]
+    bonus_expected_score = bonus_base_score + 15.0
+    bonus_target_game_id = bonus_game["id"]
+check("team bonuses add together and apply only to the selected team's current week",
+      abs(bonus_value - 15.0) < 0.001
+      and abs(after_sides[bo]["proj"] - before_sides[bo]["proj"] - 15.0) < 0.001
+      and abs(after_sides[bonus_game["b"] if bonus_game["a"] == bo else bonus_game["a"]]["proj"]
+              - before_sides[bonus_game["b"] if bonus_game["a"] == bo else bonus_game["a"]]["proj"]) < 0.001)
+check("adding team points does not change any player scores", before_player_scores == after_player_scores)
+
 # ---- who can see what ----
 app.NOW_OVERRIDE = datetime(2026, 12, 1, 12, tzinfo=EST)
 g = rows("select * from games where round=1")
@@ -222,6 +250,11 @@ for rd in range(1, 9):
     d = datetime.fromisoformat(start).replace(tzinfo=EST) + timedelta(days=4 * (rd - 1) + 3, hours=23, minutes=1)
     app.NOW_OVERRIDE = d
     run_advance()
+    if rd == 1:
+        finalized_bonus_game = rows("select * from games where id=?", bonus_target_game_id)[0]
+        finalized_bonus_score = finalized_bonus_game["score_a"] if finalized_bonus_game["a"] == bo else finalized_bonus_game["score_b"]
+        check("team bonus carries into the finalized matchup score",
+              abs(finalized_bonus_score - bonus_expected_score) < 0.001)
 check("all 8 matchups finalize by themselves", not rows("select * from games where final=0") and len(rows("select * from games")) == 15)
 check("last matchup page lists every game", owner.get(L + "/last").get_data(as_text=True).count("Matchup details") >= 1)
 check("playoffs page shows the champion", "Champion:" in owner.get(L + "/playoffs").get_data(as_text=True))
