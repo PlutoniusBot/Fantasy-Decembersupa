@@ -107,6 +107,31 @@ create table if not exists public.team_week_bonuses (
   primary key (league_id, team_id, round)
 );
 
+-- Additive settings and aggregated progression history. No player records are stored here.
+create table if not exists public.league_release_schedules (
+  league_id bigint not null references public.leagues(id) on delete cascade,
+  holiday text not null,
+  day_offset integer not null check (day_offset between 0 and 3),
+  hour integer not null check (hour between 0 and 23),
+  primary key (league_id, holiday)
+);
+
+create table if not exists public.matchup_progression_runs (
+  league_id bigint not null references public.leagues(id) on delete cascade,
+  round integer not null,
+  applied_at text not null,
+  primary key (league_id, round)
+);
+
+create table if not exists public.matchup_progression (
+  league_id bigint not null references public.leagues(id) on delete cascade,
+  round integer not null,
+  position text not null,
+  upgrades integer not null default 0,
+  downgrades integer not null default 0,
+  primary key (league_id, round, position)
+);
+
 create index if not exists idx_teams_league on public.teams(league_id);
 create index if not exists idx_players_league on public.players(league_id);
 create index if not exists idx_players_team on public.players(team_id);
@@ -135,3 +160,6 @@ alter table public.trades enable row level security;
 alter table public.lineups enable row level security;
 alter table public.practice enable row level security;
 alter table public.team_week_bonuses enable row level security;
+alter table public.league_release_schedules enable row level security;
+alter table public.matchup_progression_runs enable row level security;
+alter table public.matchup_progression enable row level security;

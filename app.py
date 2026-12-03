@@ -302,8 +302,60 @@ def day(l, r, offset, hour=0):
 def end_at(l, r):
     return day(l, r, 3, 23)   # 11 pm EST on the last day: scores final
 
+_PROGRESSION_TABLES_READY = False
+
+def ensure_progression_tables():
+    """Additive, league-scoped tables; existing league/player data is never rewritten."""
+    global _PROGRESSION_TABLES_READY
+    if _PROGRESSION_TABLES_READY:
+        return
+    database = db()
+    database.execute("""
+        create table if not exists public.league_release_schedules (
+            league_id bigint not null references public.leagues(id) on delete cascade,
+            holiday text not null,
+            day_offset integer not null check (day_offset between 0 and 3),
+            hour integer not null check (hour between 0 and 23),
+            primary key (league_id, holiday)
+        )
+    """)
+    database.execute("""
+        create table if not exists public.matchup_progression_runs (
+            league_id bigint not null references public.leagues(id) on delete cascade,
+            round integer not null,
+            applied_at text not null,
+            primary key (league_id, round)
+        )
+    """)
+    database.execute("""
+        create table if not exists public.matchup_progression (
+            league_id bigint not null references public.leagues(id) on delete cascade,
+            round integer not null,
+            position text not null,
+            upgrades integer not null default 0,
+            downgrades integer not null default 0,
+            primary key (league_id, round, position)
+        )
+    """)
+    for table in ("league_release_schedules", "matchup_progression_runs", "matchup_progression"):
+        database.execute(f"alter table public.{table} enable row level security")
+    database.commit()
+    _PROGRESSION_TABLES_READY = True
+
+def release_schedule(l):
+    ensure_progression_tables()
+    settings = {row["holiday"]: (row["day_offset"], row["hour"]) for row in q(
+        "select holiday, day_offset, hour from public.league_release_schedules where league_id=?",
+        (l["id"],))}
+    return {holiday: {"day": settings.get(holiday, RELEASE.get(holiday, (3, 20)))[0],
+                      "hour": settings.get(holiday, RELEASE.get(holiday, (3, 20)))[1]}
+            for holiday in HOLIDAYS}
+
 def release_at(l, r, p):
-    off, hr = RELEASE.get(p["holiday"], (3, 20))
+    ensure_progression_tables()
+    saved = q("select day_offset, hour from public.league_release_schedules where league_id=? and holiday=?",
+              (l["id"], p["holiday"]), one=True)
+    off, hr = (saved["day_offset"], saved["hour"]) if saved else RELEASE.get(p["holiday"], (3, 20))
     return day(l, r, off, hr)
 
 def trade_deadline(l):
@@ -410,7 +462,44 @@ def drift(kind, pw):
     return pw + (1 if pw < 7 and random.random() < chance else 0) \
               - (1 if pw > 0 and random.random() < chance else 0)
 
+def apply_matchup_progression(lid, round_):
+    """Apply performance-driven power changes once and save only position totals."""
+    ensure_progression_tables()
+    database = db()
+    try:
+        claimed = database.execute(
+            "insert into public.matchup_progression_runs(league_id,round,applied_at) "
+            "values(?,?,?) on conflict (league_id,round) do nothing returning round",
+            (lid, round_, nowt().isoformat())).fetchone()
+        if not claimed:
+            database.commit()
+            return
+        counts = {name: {"upgrades": 0, "downgrades": 0} for name in POSITIONS}
+        players = q("select id, position, power, perf from players where league_id=?", (lid,))
+        for player in players:
+            current = DEFAULT_POWER[pos(player["position"])] if player["power"] is None else player["power"]
+            performance = player["perf"] or 0
+            updated = current
+            if performance > 0 and current < 7:
+                updated += 1
+            elif performance < 0 and current > 0:
+                updated -= 1
+            if updated != current:
+                database.execute("update players set power=? where id=?", (updated, player["id"]))
+                group = pos(player["position"])
+                counts[group]["upgrades" if updated > current else "downgrades"] += 1
+        for name in POSITIONS:
+            database.execute(
+                "insert into public.matchup_progression(league_id,round,position,upgrades,downgrades) "
+                "values(?,?,?,?,?)",
+                (lid, round_, name, counts[name]["upgrades"], counts[name]["downgrades"]))
+        database.commit()
+    except Exception:
+        database.connection.rollback()
+        raise
+
 def drift_power(lid):
+    # Kept for the isolated practice-season simulator only.
     for p in q("select * from players where league_id=?", (lid,)):
         new = drift(pos(p["position"]), power_of(p))
         if new != power_of(p):
@@ -597,10 +686,10 @@ def finalize_round(l, r):
     for gm in q("select * from games where league_id=? and round=?", (lid, r)):
         ex("update games set score_a=?, score_b=?, final=1 where id=?",
            (team_score(gm["a"], l, r), team_score(gm["b"], l, r) if gm["b"] else 0, gm["id"]))
+    apply_matchup_progression(lid, r)
     for p in q("select * from players where league_id=?", (lid,)):
         ex("insert or replace into pscores(player_id,round,raw,eff,team_id,slot) values(?,?,?,?,?,?)",
            (p["id"], r, p["perf"] or 0, gain(p), p["team_id"], p["slot"]))
-    drift_power(lid)
     roll_players(lid, False)  # fresh Performance and Score for the next matchup
     if r == 6:
         s = seeds(l)
@@ -743,7 +832,20 @@ def healthz():
 @app.before_request
 def tick():
     if request.path != "/healthz":
+        ensure_progression_tables()
         advance()
+        match = re.match(r"^/l/([^/]+)(?:/.*)?$", request.path)
+        if request.method == "GET" and match and "/progression/" not in request.path:
+            code = match.group(1)
+            league_row = q("select id from leagues where code=?", (code,), one=True)
+            if league_row:
+                latest = q("select max(round) round from public.matchup_progression_runs where league_id=?",
+                           (league_row["id"],), one=True)
+                round_ = latest["round"] if latest else None
+                key = f"progression_seen:{code}:{round_}" if round_ is not None else None
+                if key and not session.get(key):
+                    session[key] = True
+                    return redirect(f"/l/{code}/progression/{round_}")
 
 def ticker():
     while True:
@@ -822,6 +924,22 @@ def matchup_page(code):
     gm = q("select * from games where league_id=? and round=? and (a=? or b=?)", (l["id"], nr, tid, tid), one=True) if nr else None
     return page(MATCHUP, l, "matchup", title="Current matchup", v=matchup_view(l, gm) if gm else None,
                 empty="No matchup is scheduled for your team right now." if nr else "The season hasn't started yet.")
+
+@app.route("/l/<code>/progression/<int:round_>")
+def progression_page(code, round_):
+    l = league_or_404(code)
+    ensure_progression_tables()
+    run = q("select round from public.matchup_progression_runs where league_id=? and round=?",
+            (l["id"], round_), one=True)
+    if not run:
+        abort(404)
+    rows = q("select position, upgrades, downgrades from public.matchup_progression "
+             "where league_id=? and round=? order by position", (l["id"], round_))
+    total_up = sum(row["upgrades"] for row in rows)
+    total_down = sum(row["downgrades"] for row in rows)
+    session[f"progression_seen:{code}:{round_}"] = True
+    return page(PROGRESSION, l, "last", rows=rows, round_=round_,
+                total_up=total_up, total_down=total_down)
 
 @app.route("/l/<code>/last")
 def last_page(code):
@@ -1279,6 +1397,36 @@ def draft_pick_route(code, pid):
             flash("The draft is complete. Lineups were filled in and the season is scheduled.")
     return redirect(f"/l/{code}/draft")
 
+@app.post("/l/<code>/owner/release-schedule")
+def owner_release_schedule(code):
+    l = need_owner(code)
+    ensure_progression_tables()
+    values = []
+    for holiday in HOLIDAYS:
+        try:
+            day_offset = int(request.form.get(f"day_{holiday}", ""))
+            hour = int(request.form.get(f"hour_{holiday}", ""))
+        except (TypeError, ValueError):
+            flash("Choose a valid day and release hour for every holiday.")
+            return redirect(f"/l/{code}")
+        if not 0 <= day_offset <= 3 or not 0 <= hour <= 23:
+            flash("Release days must be 1–4 and hours must be between 0 and 23.")
+            return redirect(f"/l/{code}")
+        values.append((l["id"], holiday, day_offset, hour))
+    database = db()
+    try:
+        for value in values:
+            database.execute(
+                "insert into public.league_release_schedules(league_id,holiday,day_offset,hour) "
+                "values(?,?,?,?) on conflict (league_id,holiday) do update "
+                "set day_offset=excluded.day_offset, hour=excluded.hour", value)
+        database.commit()
+    except Exception:
+        database.connection.rollback()
+        raise
+    flash("Score release schedule saved for this league.")
+    return redirect(f"/l/{code}")
+
 @app.post("/l/<code>/draft/schedule")
 def draft_schedule(code):
     """The owner picks when the draft starts (EST). Without a time it starts when the league is full."""
@@ -1645,7 +1793,8 @@ def league(code):
     dl = trade_deadline(l)
     return page(LEAGUE, l, "league", teams=teams, rounds=rounds, champion=champ, size=l["size"] or 4,
                 deadline=fmt(dl) if dl else None, draft_at=when_text(l["draft_at"]),
-                draft_at_val=datetime.fromisoformat(l["draft_at"]).strftime("%Y-%m-%dT%H:%M") if l["draft_at"] else "")
+                draft_at_val=datetime.fromisoformat(l["draft_at"]).strftime("%Y-%m-%dT%H:%M") if l["draft_at"] else "",
+                release_options=release_schedule(l), holidays=HOLIDAYS)
 
 @app.route("/l/<code>/owner/players", methods=["GET", "POST"])
 def owner_players(code):
@@ -1984,6 +2133,22 @@ PLAYOFFS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 {% else %}<div class=card><p class=muted>The winners of the two semifinals play for the title.</p></div>{% endif %}</div>
 </div>{% endif %}{% endblock %}"""
 
+PROGRESSION = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
+<h1>Player progression</h1>{% include 'tabs' %}
+<p class=muted>Matchup {{ round_ }} is complete. These are the total power-level changes across the league. Individual player changes are not shown.</p>
+<div class=grid>
+  <div class=card><p class=muted>Total upgrades</p><div class=total>{{ total_up }}</div></div>
+  <div class=card><p class=muted>Total downgrades</p><div class=total>{{ total_down }}</div></div>
+</div>
+<div class="card scroll"><table>
+<tr><th>Position</th><th class=n>Upgraded</th><th class=n>Downgraded</th></tr>
+{% for row in rows %}<tr><td>{{ row.position }}</td><td class=n>{{ row.upgrades }}</td><td class=n>{{ row.downgrades }}</td></tr>
+{% else %}<tr><td class=muted colspan=3>No progression was recorded.</td></tr>{% endfor %}
+<tr><th>Total</th><th class=n>{{ total_up }}</th><th class=n>{{ total_down }}</th></tr>
+</table></div>
+<p><a class=btn href="/l/{{ l.code }}/last">View matchup results</a></p>
+{% endblock %}"""
+
 STANDINGS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from 'm' import pl %}
 <h1>Standings</h1>{% include 'tabs' %}
 <div class="card scroll"><table>
@@ -2175,6 +2340,16 @@ LEAGUE = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
     <button>Save</button>{% if draft_at %}<button class=ghost name=clear value=1 formnovalidate>Clear</button>{% endif %}</form>
   <p class=muted>{{ 'Scheduled for ' ~ draft_at ~ '.' if draft_at else 'Not scheduled, so it starts by itself when the league is full.' }} The draft needs at least 4 teams.</p>
   {% else %}<p class=muted>The draft has {{ 'started' if l.draft_state=='live' else 'finished' }}.{% if l.draft_state=='live' %} <a href="/l/{{ l.code }}/draft">Open the draft board</a> to pick for the team on the clock.{% endif %}</p>{% endif %}</div>
+<div class=card><h3>Score release schedule</h3>
+  <p class=muted>Choose when each holiday's scores become visible. Times use EST and are saved separately for this league.</p>
+  <form method=post action="/l/{{ l.code }}/owner/release-schedule">
+  {% for h in holidays %}<div class=row style="padding:7px 0;border-bottom:1px solid var(--line)">
+    <b style="min-width:110px">{{ h }}</b>
+    <label>Day <select name="day_{{ h }}">{% for d in range(4) %}<option value="{{ d }}" {{ 'selected' if release_options[h].day==d }}>Day {{ d+1 }}</option>{% endfor %}</select></label>
+    <label>Time <select name="hour_{{ h }}">{% for hour in range(24) %}<option value="{{ hour }}" {{ 'selected' if release_options[h].hour==hour }}>{{ '%02d:00'|format(hour) }}</option>{% endfor %}</select></label>
+  </div>{% endfor %}
+  <p><button>Save score release schedule</button></p></form>
+</div>
 <div class=card><p class=muted>Manage player power levels and positions, veto trades, and view hidden player values.</p>
   <a class="btn ghost" href="/l/{{ l.code }}/owner/players">Manage player positions &amp; power</a>
   <form method=get action="/l/{{ l.code }}/values" style="display:inline"><button class=ghost>Show player values</button></form>
@@ -2182,7 +2357,8 @@ LEAGUE = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
   <p class=muted>A practice season is a fake, simulated season. It never changes your real league.</p></div></section>
 {% endif %}{% endblock %}"""
 
-app.jinja_loader = DictLoader({"layout": LAYOUT, "tabs": TABS, "m": MACROS, "secret-points": SECRET_POINTS})
+app.jinja_loader = DictLoader({"layout": LAYOUT, "tabs": TABS, "m": MACROS, "secret-points": SECRET_POINTS,
+                               "progression": PROGRESSION})
 
 if __name__ == "__main__":
     start_ticker()  # finalizes matchups and runs the draft clock on time
