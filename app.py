@@ -1009,6 +1009,14 @@ def roster_page(code):
     rows.sort(key=lambda x: (0 if x["slot"] in CAP else 1 if x["slot"] == "bench" else 2,
                              slot_rank.get(x["slot"], 0), x["p"]["name"]))
     counts = {n: sum(1 for x in rows if x["slot"] == n) for n in CAP}
+    roster_groups = []
+    for position in POSITIONS:
+        members = [x for x in rows if (x["p"]["position"] or "Tradition") == position]
+        if members:
+            roster_groups.append({"name": position, "key": position.lower(),
+                                  "rows": members,
+                                  "starting": sum(1 for x in members if x["slot"] in CAP),
+                                  "count": len(members)})
     proj = sum((x["now"] if x["rel"] else x["proj"]) for x in rows if x["slot"] in CAP)
     size = len(rows)
     pending = []
@@ -1018,7 +1026,8 @@ def roster_page(code):
     return page(ROSTER, l, "roster", team=team, teams=teams, rows=rows, counts=counts, proj=proj, nr=nr, r=r,
                 avail=avail, mine=mine, size=size, over=size > ROSTER_MAX, pending=pending,
                 bench=sum(1 for x in rows if x["slot"] == "bench"), bench_cap=bench_cap(team["id"]),
-                caps=[(k.capitalize(), k, v) for k, v in CAP.items()], roster_max=ROSTER_MAX)
+                caps=[(k.capitalize(), k, v) for k, v in CAP.items()], roster_groups=roster_groups,
+                roster_max=ROSTER_MAX)
 
 @app.post("/l/<code>/slot/<int:pid>")
 def set_slot(code, pid):
@@ -1916,6 +1925,7 @@ dialog{background:#fffefa!important;border:1px solid #dce4d9!important;border-ra
 @media(max-width:760px){header{position:relative;padding:12px 15px;min-height:62px}header>a{font-size:1.08rem}main{padding:22px 14px 48px}nav{width:100%;overflow-x:auto;flex-wrap:nowrap;padding:6px}.tab{padding:8px 12px;font-size:.82rem}.card{padding:16px;border-radius:14px}td,th{padding:9px 10px}.season-label{font-size:.6rem;padding:5px 8px}}
 @media(max-width:430px){header{gap:8px}header>span{gap:6px!important}header button{padding:7px 9px;font-size:.8rem;min-height:36px}main{padding-left:11px;padding-right:11px}h1{font-size:1.9rem}.grid{grid-template-columns:minmax(0,1fr)}.matchup-card .total{font-size:1.9rem}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important;animation:none!important}}
+.roster-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,470px),1fr));gap:12px;margin-top:14px}.roster-group{margin:0;border:1px solid #dfe6dc;border-radius:13px;background:#fffefa;overflow:hidden}.roster-group-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 14px;background:linear-gradient(100deg,#edf3eb,#f8f8f2);border-bottom:1px solid #e1e8de}.roster-group-head>div{display:flex;align-items:center;gap:9px}.roster-group-head h3{margin:0;font-size:.92rem}.roster-group-mark{width:9px;height:24px;border-radius:5px;background:#b89a5a}.mark-alpha{background:#b89a5a}.mark-worker{background:#47785c}.mark-support{background:#6386a0}.mark-prospect{background:#8a78a8}.mark-tradition{background:#a97865}.roster-group-count{font-size:.73rem;color:#738076;white-space:nowrap}.roster-table{font-size:.82rem}.roster-table th{font-size:.63rem;padding:7px 9px}.roster-table td{padding:7px 9px}.roster-table .roster-player{font-weight:720;min-width:105px}.roster-table .pos{font-size:.65rem;padding:2px 7px}.roster-table select{min-height:32px;padding:5px 8px;font-size:.76rem;border-radius:8px}.roster-table form{margin:0}.roster-table .muted{font-size:.68rem}@media(max-width:540px){.roster-groups{grid-template-columns:minmax(0,1fr);gap:10px}.roster-group-head{padding:9px 11px}.roster-group-count{font-size:.68rem}.roster-table{font-size:.76rem}.roster-table th,.roster-table td{padding:7px 6px}.roster-table .roster-player{min-width:90px}.roster-table select{max-width:88px;padding:4px 5px}}
 </style></head><body>
 <header><a href="/">December Draft</a><span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class=season-label>December Edition</span><button class=ghost id=install-app type=button>＋ Add to Home Screen</button>{% block nav %}{% endblock %}</span></header>
 <main>{% for m in get_flashed_messages() %}<div class=flash>{{ m }}</div>{% endfor %}
@@ -2062,20 +2072,28 @@ ROSTER = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from 'm
     <span><span class=total>{{ '%.1f'|format(proj) }}</span> <span class=muted>projected{{ ' for matchup %d'|format(r) if r }}</span></span></div>
   <p class=muted>Starting: {% for n, k, cap in caps %}{{ n }} {{ counts[k] }}/{{ cap }}{{ ', ' if not loop.last }}{% endfor %}. Bench {{ bench }}/{{ bench_cap }}. Roster {{ size }}/{{ roster_max }}.
   {% if mine %}<form method=post action="/l/{{ l.code }}/autofill" style="display:inline"><input type=hidden name=round value="{{ r or '' }}"><button class=ghost>Auto-fill lineup</button></form>{% endif %}</p>
-  <div class=scroll><table>
-  <tr><th>Player</th><th>Holiday</th><th>Position</th><th class=n>Projected</th><th class=n>This week</th><th class=n>Season</th><th>Lineup</th></tr>
-  {% for x in rows %}{% set p = x.p %}{% set own = (p.position or 'Tradition')|lower %}<tr><td>{{ pl(l.code, p.id, p.name) }}</td>
-    <td><span class=pos>{{ p.holiday or '' }}</span></td><td><span class=pos>{{ p.position or 'Tradition' }}</span></td>
-    <td class=n>{{ '%.1f'|format(x.proj) }}</td><td class=n>{{ '%g'|format(x.now) if x.now is not none else '' }}</td><td class=n>{{ '%g'|format(x.total) }}</td>
-    <td>{% if mine %}<form method=post action="/l/{{ l.code }}/slot/{{ p.id }}"><input type=hidden name=round value="{{ r or '' }}">
-      <select name=slot onchange="this.form.submit()" aria-label="Lineup slot">
-      <option value="">Out</option><option value=bench {{ 'selected' if x.slot=='bench' }}>Bench</option>
-      <option value="{{ own }}" {{ 'selected' if x.slot==own }}>Starter</option>
-      {% if own=='prospect' %}<option value=alpha {{ 'selected' if x.slot=='alpha' }}>Starter (Alpha slot)</option>{% endif %}</select></form>
-      {% if x.rel %}<span class=muted>score released</span>{% endif %}
-    {% else %}{{ 'Bench' if x.slot=='bench' else ('Starter' if x.slot else 'Out') }}{% endif %}</td></tr>
-  {% else %}<tr><td class=muted colspan=7>No players yet.</td></tr>{% endfor %}
-  </table></div>
+  <div class="roster-groups">
+  {% for group in roster_groups %}<section class="roster-group">
+    <div class="roster-group-head"><div><span class="roster-group-mark mark-{{ group.key }}"></span><h3>{{ group.name }}s</h3></div>
+      <span class="roster-group-count">{{ group.starting }} starting · {{ group.count }} total</span></div>
+    <div class=scroll><table class=roster-table>
+      <tr><th>Player</th><th>Holiday</th><th class=n>Proj.</th><th class=n>Week</th><th class=n>Season</th><th>Lineup</th></tr>
+      {% for x in group.rows %}{% set p = x.p %}{% set own = (p.position or 'Tradition')|lower %}<tr>
+        <td class=roster-player>{{ pl(l.code, p.id, p.name) }}</td>
+        <td><span class=pos>{{ p.holiday or '' }}</span></td>
+        <td class=n>{{ '%.1f'|format(x.proj) }}</td><td class=n>{{ '%g'|format(x.now) if x.now is not none else '—' }}</td>
+        <td class=n>{{ '%g'|format(x.total) }}</td>
+        <td>{% if mine %}<form method=post action="/l/{{ l.code }}/slot/{{ p.id }}"><input type=hidden name=round value="{{ r or '' }}">
+          <select name=slot onchange="this.form.submit()" aria-label="Lineup slot">
+          <option value="">Out</option><option value=bench {{ 'selected' if x.slot=='bench' }}>Bench</option>
+          <option value="{{ own }}" {{ 'selected' if x.slot==own }}>Starter</option>
+          {% if own=='prospect' %}<option value=alpha {{ 'selected' if x.slot=='alpha' }}>Alpha slot</option>{% endif %}</select></form>
+          {% if x.rel %}<span class=muted>Released</span>{% endif %}
+        {% else %}{{ 'Bench' if x.slot=='bench' else ('Starter' if x.slot else 'Out') }}{% endif %}</td>
+      </tr>{% endfor %}
+    </table></div>
+  </section>{% endfor %}
+  </div>
   <p class=muted>Click a player to drop or trade them. {% if mine %}Use the Matchup tabs to set lineups for upcoming weeks. {% endif %}Once a player's score is released for the current matchup, they can't move in or out of its starting lineup.</p></div>
 {% endif %}{% endblock %}"""
 
