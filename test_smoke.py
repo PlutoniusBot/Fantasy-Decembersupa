@@ -53,6 +53,22 @@ for name, pin in [("Bo", "2222"), ("Cy", "3333"), ("Di", "4444")]:
     c.post(L + "/team/join", data={"name": name, "pin": pin})
     mgrs[name] = c
 ids = {t["name"]: t["id"] for t in rows("select * from teams")}
+# Release timing is editable by the owner and stored per league.
+schedule_data = {}
+for holiday, day_offset, hour in [
+    ("Christmas", 2, 19), ("Hanukkah", 3, 11),
+    ("New Years", 3, 17), ("Kwanzaa", 3, 20)
+]:
+    schedule_data[f"day_{holiday}"] = str(day_offset)
+    schedule_data[f"hour_{holiday}"] = str(hour)
+denied_schedule = mgrs["Bo"].post(L + "/owner/release-schedule", data=schedule_data)
+owner_schedule = owner.post(L + "/owner/release-schedule", data=schedule_data)
+saved_release = rows("select day_offset, hour from public.league_release_schedules "
+                     "where league_id=(select id from leagues where code='123456') and holiday='Christmas'")[0]
+check("only the owner can edit score release timing", denied_schedule.status_code == 403)
+check("owner score release schedule is saved per holiday",
+      owner_schedule.status_code == 302 and saved_release == {"day_offset": 2, "hour": 19})
+
 # Freeze the clock before the extra login requests; every request runs the scheduler.
 app.NOW_OVERRIDE = datetime(2026, 11, 28, 12, tzinfo=EST)
 
@@ -283,7 +299,23 @@ for rd in range(1, 9):
         check("team bonus carries into the finalized matchup score",
               abs(finalized_bonus_score - bonus_expected_score) < 0.001)
 check("all 8 matchups finalize by themselves", not rows("select * from games where final=0") and len(rows("select * from games")) == 15)
-check("last matchup page lists every game", owner.get(L + "/last").get_data(as_text=True).count("Matchup details") >= 1)
+progression_runs = rows("select round from public.matchup_progression_runs "
+                        "where league_id=(select id from leagues where code='123456') order by round")
+check("each of the eight matchups records progression exactly once",
+      [r["round"] for r in progression_runs] == list(range(1, 9)))
+with app.app.app_context():
+    test_league = app.q("select * from leagues where code='123456'", one=True)
+    power_snapshot = rows("select id, power from players where league_id=?", test_league["id"])
+    app.apply_matchup_progression(test_league["id"], 8)
+    power_after_repeat = rows("select id, power from players where league_id=?", test_league["id"])
+progression_html = owner.get(L + "/progression/8").get_data(as_text=True)
+player_names = [p["name"] for p in rows("select name from players where league_id=(select id from leagues where code='123456')")]
+check("reapplying progression cannot change power twice", power_snapshot == power_after_repeat)
+check("progression results show position counts without player identities",
+      "Total upgrades" in progression_html and "Total downgrades" in progression_html
+      and all(name not in progression_html for name in player_names))
+check("last matchup page lists every game",
+      owner.get(L + "/last", follow_redirects=True).get_data(as_text=True).count("Matchup details") >= 1)
 check("playoffs page shows the champion", "Champion:" in owner.get(L + "/playoffs").get_data(as_text=True))
 for u in ["", "/roster", "/matchup", "/last", "/pool", "/trades", "/standings", "/playoffs", "/draft", "/values"]:
     check(f"page {u or '/'} loads", owner.get(L + u).status_code == 200)
