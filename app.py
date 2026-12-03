@@ -1314,7 +1314,26 @@ def standings_page(code):
             mv[m["team_id"]] += 1
             if m["other_id"]:
                 mv[m["other_id"]] += 1
-        moves.append({"kind": label.get(m["kind"], m["kind"]), "detail": m["detail"], "when": stamp(m["ts"])})
+        detail = m["detail"] or ""
+        if m["kind"] == "trade":
+            # Older trade-history rows could contain a Python dict method repr
+            # instead of the incoming player's name. Rebuild the description
+            # from the accepted trade record, without changing stored league data.
+            trade = q("select * from trades where league_id=? and status='accepted' "
+                      "and resolved=? and from_team=? and to_team=? order by id desc limit 1",
+                      (l["id"], m["ts"], m["team_id"], m["other_id"]), one=True)
+            if trade:
+                give_names = [q("select name from players where id=? and league_id=?",
+                                (pid, l["id"]), one=True) for pid in csv_ids(trade["give"])]
+                get_names = [q("select name from players where id=? and league_id=?",
+                               (pid, l["id"]), one=True) for pid in csv_ids(trade["get"])]
+                outgoing = ", ".join(p["name"] for p in give_names if p)
+                incoming = ", ".join(p["name"] for p in get_names if p)
+                detail = (f"{teams.get(m['team_id'], '?')} traded {outgoing} to "
+                          f"{teams.get(m['other_id'], '?')} for {incoming}")
+            elif "<built-in method get of dict object" in detail:
+                detail = detail.split(" for <built-in method get of dict object", 1)[0] + " for the players in the trade"
+        moves.append({"kind": label.get(m["kind"], m["kind"]), "detail": detail, "when": stamp(m["ts"])})
     stand = standings(l)
     for s in stand:
         s["moves"] = mv[s["id"]]
