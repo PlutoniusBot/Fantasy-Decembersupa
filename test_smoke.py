@@ -53,6 +53,31 @@ for name, pin in [("Bo", "2222"), ("Cy", "3333"), ("Di", "4444")]:
     c.post(L + "/team/join", data={"name": name, "pin": pin})
     mgrs[name] = c
 ids = {t["name"]: t["id"] for t in rows("select * from teams")}
+
+# ---- remember this device ----
+remember_client = app.app.test_client()
+remember_response = remember_client.post(L + "/login", data={
+    "team": str(ids["Bo"]), "pin": "2222", "remember": "1"
+})
+with remember_client.session_transaction() as remembered_session:
+    remember_enabled = remembered_session.permanent and remembered_session.get("auth", {}).get("123456", {}).get("team_id") == ids["Bo"]
+remember_cookie = " ".join(remember_response.headers.getlist("Set-Cookie"))
+check("stay logged in creates a persistent team session",
+      remember_response.status_code == 302 and remember_enabled and "Expires=" in remember_cookie)
+temporary_client = app.app.test_client()
+temporary_response = temporary_client.post(L + "/login", data={
+    "team": str(ids["Bo"]), "pin": "2222"
+})
+with temporary_client.session_transaction() as temporary_session:
+    temporary_disabled = not temporary_session.permanent
+temporary_cookie = " ".join(temporary_response.headers.getlist("Set-Cookie"))
+check("unchecked stay logged in keeps a browser-session login",
+      temporary_response.status_code == 302 and temporary_disabled and "Expires=" not in temporary_cookie)
+remember_client.post(L + "/logout")
+with remember_client.session_transaction() as logged_out_session:
+    logout_cleared = not logged_out_session.permanent and "123456" not in logged_out_session.get("auth", {})
+check("logout clears the remembered login", logout_cleared)
+
 app.NOW_OVERRIDE = datetime(2026, 11, 28, 12, tzinfo=EST)
 owner.get(L)
 check("draft starts by itself when the league is full", rows("select draft_state s from leagues")[0]["s"] == "live")
