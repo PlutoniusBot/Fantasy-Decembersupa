@@ -1869,7 +1869,7 @@ LAYOUT = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <link rel=apple-touch-icon href="/static/icon.svg">
 <title>{% block title %}December Draft{% endblock %}</title>{% block head %}{% endblock %}
 <style>
-:root{--ink:#16231d;--field:#1f5c3f;--chalk:#f3f5f1;--line:#cdd6cf;--gold:#e0a526;--bad:#a63a2b}
+:root{--ink:#1b2821;--field:#1d563d;--chalk:#f7f4ec;--line:#d9d4c8;--gold:#c6a45a;--bad:#a63a2b;--cream:#fffdf7;--holiday-red:#a63e3b;--soft-green:#eaf1eb}
 *{box-sizing:border-box}
 body{margin:0;background:var(--chalk);color:var(--ink);font:16px/1.5 "Segoe UI",Helvetica,Arial,sans-serif}
 header{background:var(--field);color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
@@ -1903,8 +1903,33 @@ form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .pos{font-size:.8rem;background:#e6ece7;border-radius:10px;padding:1px 9px;white-space:nowrap}
 .bar{height:14px;background:var(--field);border-radius:3px}
 .win{color:var(--field);font-weight:700}
+.card{background:var(--cream);border-color:var(--line);border-radius:10px;box-shadow:0 2px 10px #263b2d08;transition:border-color .18s,box-shadow .18s,transform .18s}
+.card:hover{border-color:#c7c0ad;box-shadow:0 5px 18px #263b2d0d}
+button,.btn{background:linear-gradient(135deg,#205b40,#174832);border-color:#205b40;border-radius:7px;transition:filter .18s,transform .18s,box-shadow .18s}
+button:hover,.btn:hover{filter:brightness(1.08);box-shadow:0 3px 10px #173c2b20;transform:translateY(-1px)}
+button.ghost,.btn.ghost{background:#fffdf7;border-color:#d8d0bf}
+.tab{border-color:#ddd7c9;background:#fffdf8}
+.tab.on{background:linear-gradient(120deg,#205b40,#174832);border-color:#205b40}
+.pos{background:#edf1e8;color:#425c49}
+.flash{background:#fff6e8;border-left-color:var(--holiday-red);border-radius:0 7px 7px 0}
+header{background:linear-gradient(112deg,#174832 0%,#205b40 70%,#294f3a 100%);position:relative;z-index:6;border-bottom:1px solid #c6a45a55}
+header:after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,transparent,#c6a45a,transparent);opacity:.7}
+.season-label{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid #e5d2a455;border-radius:999px;background:#fffdf71a;color:#f5e9c9;font-size:.7rem;font-weight:700;letter-spacing:.13em;text-transform:uppercase;white-space:nowrap}
+.season-label:before{content:"✦";color:#e4c77e;font-size:.8rem}
+.seasonal-note{display:flex;align-items:center;gap:8px;margin:-4px 0 14px;padding:8px 12px;border-left:3px solid var(--holiday-red);border-radius:0 7px 7px 0;background:linear-gradient(100deg,#f8eee7,#f7f4ec 70%);color:#58645a;font-size:.9rem}
+.seasonal-note:before{content:"✧";color:var(--gold);font-size:1.1rem}
+.matchup-card{border-top:3px solid #c6a45a;background:linear-gradient(155deg,#fffdf7,#f4f6ef)}
+.matchup-card h2 a{text-decoration:none}
+.leader-row{background:linear-gradient(90deg,#f8f0dc66,transparent)}
+.top-seed{display:inline-block;margin-left:5px;padding:1px 7px;border-radius:999px;background:#f4ead1;color:#80652f;font-size:.72rem;font-weight:700;white-space:nowrap}
+.champion-card{border:1px solid #c6a45a!important;background:linear-gradient(120deg,#fff9e9,#fffdf7 65%,#f1f4e9);box-shadow:0 4px 18px #b99a4a1c}
+.champion-card h2:before{content:"✦ ";color:#b08a37}
+body:before{content:"";position:fixed;inset:-20px 0 0;z-index:4;pointer-events:none;opacity:.14;background-image:radial-gradient(2px 2px at 18px 24px,#fff 98%,transparent),radial-gradient(1.5px 1.5px at 90px 110px,#fff 98%,transparent),radial-gradient(2px 2px at 160px 55px,#fff 98%,transparent),radial-gradient(1px 1px at 230px 170px,#fff 98%,transparent);background-size:260px 220px;animation:soft-snow 32s linear infinite}
+@keyframes soft-snow{from{background-position:0 -220px}to{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){body:before{animation:none}.card,button,.btn{transition:none}}
+@media(max-width:600px){header{padding:12px 14px}header>a{font-size:1.05rem}.season-label{font-size:.62rem;padding:4px 7px;letter-spacing:.08em}main{padding:16px 12px}.card{padding:13px}}
 </style></head><body>
-<header><a href="/">December Draft</a><span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class=ghost id=install-app type=button>＋ Add to Home Screen</button>{% block nav %}{% endblock %}</span></header>
+<header><a href="/">December Draft</a><span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class=season-label>December Edition</span><button class=ghost id=install-app type=button>＋ Add to Home Screen</button>{% block nav %}{% endblock %}</span></header>
 <main>{% for m in get_flashed_messages() %}<div class=flash>{{ m }}</div>{% endfor %}
 {% block body %}{% endblock %}</main>
 <dialog id=install-help style="position:relative;max-width:390px;width:calc(100% - 32px);border:0;border-radius:12px;padding:22px;box-shadow:0 12px 45px #0005;color:var(--ink)" data-secret-code="{{ l.code if l is defined else (secret_code|default('')) }}">
@@ -1948,7 +1973,7 @@ form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 MACROS = """{% macro pl(code, id, name) %}<a href="/l/{{ code }}/player/{{ id }}">{{ name }}</a>{% endmacro %}
 {% macro mview(code, v) %}{% from 'm' import pl %}
 <p class=muted>{{ v.label }}, {{ v.dates }}{% if v.status %}, {{ v.status }}{% endif %}</p>
-<div class=grid>{% for s in v.sides %}<div class=card>
+<div class=grid>{% for s in v.sides %}<div class="card matchup-card">
   <div style="display:flex;justify-content:space-between;align-items:baseline"><h2><a href="/l/{{ code }}/roster?team={{ s.tid }}">{{ s.team }}</a></h2>
     <span class=total>{{ '%.1f'|format(s.total if v.final else s.proj) }}</span></div>
   {% if not v.final %}<p class=muted>Projected team score. {{ '%g'|format(s.total) }} released so far.</p>
@@ -2067,7 +2092,7 @@ ROSTER = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from 'm
 {% endif %}{% endblock %}"""
 
 MATCHUP = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from 'm' import mview %}
-<h1>{{ title }}</h1>{% include 'tabs' %}
+<h1>{{ title }}</h1><div class=seasonal-note>The race to the playoffs is heating up.</div>{% include 'tabs' %}
 {% if not v %}<p class=muted>{{ empty }}</p>{% else %}{{ mview(l.code, v) }}{% endif %}{% endblock %}"""
 
 LAST = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from 'm' import mview %}
@@ -2118,9 +2143,9 @@ PLAYER = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 {% else %}<tr><td class=muted colspan=3>No finished matchups yet.</td></tr>{% endfor %}</table></div>{% endblock %}"""
 
 PLAYOFFS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
-<h1>Playoffs</h1>{% include 'tabs' %}
+<h1>Playoffs</h1><div class=seasonal-note>One bracket. One champion. Make this December count.</div>{% include 'tabs' %}
 {% if not enough %}<p class=muted>The playoffs need at least 4 teams.</p>{% else %}
-{% if champion %}<div class=card style="border:2px solid var(--gold)"><h2>Champion: {{ champion }}</h2></div>{% endif %}
+{% if champion %}<div class="card champion-card"><h2>Champion: {{ champion }}</h2><p class=muted>All I want for December is a championship.</p></div>{% endif %}
 <p class=muted>{% if projected %}Projected from the standings so far (record, then points for). The real bracket is set after matchup 6.{% else %}The real playoff bracket.{% endif %}</p>
 <div class=grid>
 <div><h3>Semifinals (matchup 7)</h3>
@@ -2150,11 +2175,11 @@ PROGRESSION = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 {% endblock %}"""
 
 STANDINGS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from 'm' import pl %}
-<h1>Standings</h1>{% include 'tabs' %}
+<h1>Standings</h1><div class=seasonal-note>Every point matters. The road to the December crown runs through here.</div>{% include 'tabs' %}
 <div class="card scroll"><table>
 <tr><th>#</th><th>Team</th><th class=n>Record</th><th class=n>Points for</th><th class=n>Points against</th><th class=n>Moves</th></tr>
-{% for s in stand %}<tr><td class=rank>{{ loop.index }}</td>
-  <td><a href="/l/{{ l.code }}/roster?team={{ s.id }}">{{ s.name }}</a>{% if ready and loop.index<=4 %} <span class=pos>Playoff spot</span>{% endif %}</td>
+{% for s in stand %}<tr{% if loop.index==1 %} class=leader-row{% endif %}><td class=rank>{{ loop.index }}</td>
+  <td><a href="/l/{{ l.code }}/roster?team={{ s.id }}">{{ s.name }}</a>{% if loop.index==1 %} <span class=top-seed>Top seed</span>{% endif %}{% if ready and loop.index<=4 %} <span class=pos>Playoff spot</span>{% endif %}</td>
   <td class=n>{{ s.w }}-{{ s.l }}{% if s.t %}-{{ s.t }}{% endif %}</td><td class=n>{{ '%g'|format(s.pf) }}</td><td class=n>{{ '%g'|format(s.pa) }}</td><td class=n>{{ s.moves }}</td></tr>
 {% else %}<tr><td class=muted>No teams yet.</td></tr>{% endfor %}
 </table><p class=muted>Regular season only (matchups 1 to 6). Equal records are split by points for. Moves are drops, pool pickups, and trades; draft picks don't count.</p></div>
