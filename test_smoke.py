@@ -53,6 +53,8 @@ for name, pin in [("Bo", "2222"), ("Cy", "3333"), ("Di", "4444")]:
     c.post(L + "/team/join", data={"name": name, "pin": pin})
     mgrs[name] = c
 ids = {t["name"]: t["id"] for t in rows("select * from teams")}
+# Freeze the simulated clock before any more requests.
+app.NOW_OVERRIDE = datetime(2026, 11, 28, 12, tzinfo=EST)
 # Release timing is editable by the owner and stored per league.
 schedule_data = {}
 for holiday, day_offset, hour in [
@@ -69,8 +71,7 @@ check("only the owner can edit score release timing", denied_schedule.status_cod
 check("owner score release schedule is saved per holiday",
       owner_schedule.status_code == 302 and saved_release == {"day_offset": 2, "hour": 19})
 
-# Freeze the clock before the extra login requests; every request runs the scheduler.
-app.NOW_OVERRIDE = datetime(2026, 11, 28, 12, tzinfo=EST)
+# Every request runs the scheduler; the simulated clock remains fixed until tests advance it.
 
 # ---- remember this device ----
 remember_client = app.app.test_client()
