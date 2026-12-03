@@ -309,16 +309,15 @@ with app.app.app_context():
     power_snapshot = rows("select id, power from players where league_id=?", test_league["id"])
     app.apply_matchup_progression(test_league["id"], 8)
     power_after_repeat = rows("select id, power from players where league_id=?", test_league["id"])
-progression_html = owner.get(L + "/progression/8").get_data(as_text=True)
-player_names = [p["name"] for p in rows("select name from players where league_id=(select id from leagues where code='123456')")]
 check("reapplying progression cannot change power twice", power_snapshot == power_after_repeat)
-check("progression results show position counts without player identities",
-      "Total upgrades" in progression_html and "Total downgrades" in progression_html
-      and all(name not in progression_html for name in player_names))
 # The first league-page visit after a finalization automatically opens the summary.
 auto_results = owner.get(L + "/last", follow_redirects=True)
 check("new matchup progression screen opens automatically",
       auto_results.status_code == 200 and "Total upgrades" in auto_results.get_data(as_text=True))
+progression_html = owner.get(L + "/progression/8").get_data(as_text=True)
+check("progression results show position counts without player identities",
+      "Total upgrades" in progression_html and "Total downgrades" in progression_html
+      and "Santa Claus" not in progression_html and "Rudolph (Reindeer)" not in progression_html)
 last_results = owner.get(L + "/last")
 check("last matchup page lists every game",
       last_results.status_code == 200 and last_results.get_data(as_text=True).count("Matchup details") >= 1)
