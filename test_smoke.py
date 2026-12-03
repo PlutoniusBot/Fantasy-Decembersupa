@@ -53,6 +53,8 @@ for name, pin in [("Bo", "2222"), ("Cy", "3333"), ("Di", "4444")]:
     c.post(L + "/team/join", data={"name": name, "pin": pin})
     mgrs[name] = c
 ids = {t["name"]: t["id"] for t in rows("select * from teams")}
+# Freeze the clock before the extra login requests; every request runs the scheduler.
+app.NOW_OVERRIDE = datetime(2026, 11, 28, 12, tzinfo=EST)
 
 # ---- remember this device ----
 remember_client = app.app.test_client()
