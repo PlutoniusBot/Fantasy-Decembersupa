@@ -314,8 +314,13 @@ check("reapplying progression cannot change power twice", power_snapshot == powe
 check("progression results show position counts without player identities",
       "Total upgrades" in progression_html and "Total downgrades" in progression_html
       and all(name not in progression_html for name in player_names))
+# The first league-page visit after a finalization automatically opens the summary.
+auto_results = owner.get(L + "/last", follow_redirects=True)
+check("new matchup progression screen opens automatically",
+      auto_results.status_code == 200 and "Total upgrades" in auto_results.get_data(as_text=True))
+last_results = owner.get(L + "/last")
 check("last matchup page lists every game",
-      owner.get(L + "/last", follow_redirects=True).get_data(as_text=True).count("Matchup details") >= 1)
+      last_results.status_code == 200 and last_results.get_data(as_text=True).count("Matchup details") >= 1)
 check("playoffs page shows the champion", "Champion:" in owner.get(L + "/playoffs").get_data(as_text=True))
 for u in ["", "/roster", "/matchup", "/last", "/pool", "/trades", "/standings", "/playoffs", "/draft", "/values"]:
     check(f"page {u or '/'} loads", owner.get(L + u).status_code == 200)
