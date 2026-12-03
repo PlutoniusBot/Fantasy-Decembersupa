@@ -39,7 +39,8 @@ def service_worker():
     response.headers["Cache-Control"] = "no-cache"
     return response
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                  SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or os.environ.get("VERCEL")))   # secure cookies on hosted HTTPS deployments
+                  SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER") or os.environ.get("VERCEL")),
+                  PERMANENT_SESSION_LIFETIME=timedelta(days=30))   # secure cookies on hosted HTTPS deployments
 
 # ---------- rules ----------
 POSITIONS = ["Alpha", "Support", "Worker", "Prospect", "Tradition"]
@@ -1592,14 +1593,17 @@ def login(code):
     pick = request.values.get("team") or request.values.get("who") or "owner"
     if request.method == "POST":
         pin = request.form.get("pin", "")
+        remember = request.form.get("remember") == "1"
         if pick == "owner":
             if check_password_hash(l["owner_pin"], pin):
                 set_auth(code, {"role": "owner", "team_id": l["owner_team"]})
+                session.permanent = remember
                 return redirect(f"/l/{code}/roster")
         else:
             t = q("select * from teams where id=? and league_id=?", (pick, l["id"]), one=True)
             if t and check_password_hash(t["pin"], pin):
                 set_auth(code, {"role": "team", "team_id": t["id"]})
+                session.permanent = remember
                 return redirect(f"/l/{code}/roster")
         flash("Wrong passcode.")
     return page(LOGIN, l, "roster", teams=teams, pick=pick)
@@ -1609,6 +1613,7 @@ def logout(code):
     a = dict(session.get("auth", {}))
     a.pop(code, None)
     session["auth"] = a
+    session.permanent = False
     return redirect(f"/l/{code}/join")
 
 @app.route("/l/<code>")
@@ -1873,6 +1878,7 @@ LOGIN = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
   </select></p>
   <p class=row><input name=pin placeholder="0000" inputmode=numeric pattern="\\d{4}" maxlength=4 required autofocus aria-label="4-digit passcode">
   <button>Sign in</button></p>
+  <label style="display:flex;align-items:center;gap:8px;font-size:14px"><input type=checkbox name=remember value=1> Stay logged in on this device for 30 days</label>
 </form>{% endblock %}"""
 
 ROSTER = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from 'm' import pl %}
