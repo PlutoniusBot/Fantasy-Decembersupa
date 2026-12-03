@@ -1888,65 +1888,34 @@ LAYOUT = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <link rel=apple-touch-icon href="/static/icon.svg">
 <title>{% block title %}December Draft{% endblock %}</title>{% block head %}{% endblock %}
 <style>
-:root{--ink:#1b2821;--field:#1d563d;--chalk:#f7f4ec;--line:#d9d4c8;--gold:#c6a45a;--bad:#a63a2b;--cream:#fffdf7;--holiday-red:#a63e3b;--soft-green:#eaf1eb}
-*{box-sizing:border-box}
-body{margin:0;background:var(--chalk);color:var(--ink);font:16px/1.5 "Segoe UI",Helvetica,Arial,sans-serif}
-header{background:var(--field);color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-header a{color:#fff;text-decoration:none;font-weight:700;font-size:1.15rem;letter-spacing:.02em}
-main{max-width:1000px;margin:0 auto;padding:20px}
-h1,h2,h3{line-height:1.2;margin:0 0 .5em}
-section{margin:0 0 28px}
-a{color:var(--field)}
-.flash{background:#fff6dc;border-left:4px solid var(--gold);padding:10px 14px;margin-bottom:16px}
-.card{background:#fff;border:1px solid var(--line);border-radius:6px;padding:16px;margin-bottom:14px}
-.warn{border:2px solid var(--gold)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
-table{width:100%;border-collapse:collapse}
-td,th{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
-td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
-.total{font-size:1.6rem;font-weight:700;font-variant-numeric:tabular-nums}
-input,select,button{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:4px;background:#fff}
-input[name=pin],input.pin{width:5.5em;letter-spacing:.3em;text-align:center}
-button,.btn{background:var(--field);color:#fff;border:1px solid var(--field);border-radius:4px;padding:7px 12px;cursor:pointer;text-decoration:none;display:inline-block;font:inherit}
-button.ghost,.btn.ghost{background:#fff;color:var(--ink);border-color:var(--line)}
-button.danger{background:#fff;color:var(--bad);border-color:var(--bad)}
-button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--gold);outline-offset:1px}
-form.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.muted{color:#5d6b63;font-size:.9rem}
-.code{font-weight:700;letter-spacing:.12em;background:#e6ece7;padding:2px 8px;border-radius:4px}
-.rank{font-weight:700;color:var(--field)}
-.tab{padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);text-decoration:none;white-space:nowrap}
-.tab.on{background:var(--field);color:#fff;border-color:var(--field)}
-.scroll{overflow-x:auto}
-.tall{max-height:420px;overflow:auto}
-.pos{font-size:.8rem;background:#e6ece7;border-radius:10px;padding:1px 9px;white-space:nowrap}
-.bar{height:14px;background:var(--field);border-radius:3px}
-.win{color:var(--field);font-weight:700}
-.card{background:var(--cream);border-color:var(--line);border-radius:10px;box-shadow:0 2px 10px #263b2d08;transition:border-color .18s,box-shadow .18s,transform .18s}
-.card:hover{border-color:#c7c0ad;box-shadow:0 5px 18px #263b2d0d}
-button,.btn{background:linear-gradient(135deg,#205b40,#174832);border-color:#205b40;border-radius:7px;transition:filter .18s,transform .18s,box-shadow .18s}
-button:hover,.btn:hover{filter:brightness(1.08);box-shadow:0 3px 10px #173c2b20;transform:translateY(-1px)}
-button.ghost,.btn.ghost{background:#fffdf7;border-color:#d8d0bf}
-.tab{border-color:#ddd7c9;background:#fffdf8}
-.tab.on{background:linear-gradient(120deg,#205b40,#174832);border-color:#205b40}
-.pos{background:#edf1e8;color:#425c49}
-.flash{background:#fff6e8;border-left-color:var(--holiday-red);border-radius:0 7px 7px 0}
-header{background:linear-gradient(112deg,#174832 0%,#205b40 70%,#294f3a 100%);position:relative;z-index:6;border-bottom:1px solid #c6a45a55}
-header:after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,transparent,#c6a45a,transparent);opacity:.7}
-.season-label{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid #e5d2a455;border-radius:999px;background:#fffdf71a;color:#f5e9c9;font-size:.7rem;font-weight:700;letter-spacing:.13em;text-transform:uppercase;white-space:nowrap}
-.season-label:before{content:"✦";color:#e4c77e;font-size:.8rem}
-.seasonal-note{display:flex;align-items:center;gap:8px;margin:-4px 0 14px;padding:8px 12px;border-left:3px solid var(--holiday-red);border-radius:0 7px 7px 0;background:linear-gradient(100deg,#f8eee7,#f7f4ec 70%);color:#58645a;font-size:.9rem}
-.seasonal-note:before{content:"✧";color:var(--gold);font-size:1.1rem}
-.matchup-card{border-top:3px solid #c6a45a;background:linear-gradient(155deg,#fffdf7,#f4f6ef)}
-.matchup-card h2 a{text-decoration:none}
-.leader-row{background:linear-gradient(90deg,#f8f0dc66,transparent)}
-.top-seed{display:inline-block;margin-left:5px;padding:1px 7px;border-radius:999px;background:#f4ead1;color:#80652f;font-size:.72rem;font-weight:700;white-space:nowrap}
-.champion-card{border:1px solid #c6a45a!important;background:linear-gradient(120deg,#fff9e9,#fffdf7 65%,#f1f4e9);box-shadow:0 4px 18px #b99a4a1c}
-.champion-card h2:before{content:"✦ ";color:#b08a37}
-body:before{content:"";position:fixed;inset:-20px 0 0;z-index:4;pointer-events:none;opacity:.14;background-image:radial-gradient(2px 2px at 18px 24px,#fff 98%,transparent),radial-gradient(1.5px 1.5px at 90px 110px,#fff 98%,transparent),radial-gradient(2px 2px at 160px 55px,#fff 98%,transparent),radial-gradient(1px 1px at 230px 170px,#fff 98%,transparent);background-size:260px 220px;animation:soft-snow 32s linear infinite}
-@keyframes soft-snow{from{background-position:0 -220px}to{background-position:0 0}}
-@media(prefers-reduced-motion:reduce){body:before{animation:none}.card,button,.btn{transition:none}}
-@media(max-width:600px){header{padding:12px 14px}header>a{font-size:1.05rem}.season-label{font-size:.62rem;padding:4px 7px;letter-spacing:.08em}main{padding:16px 12px}.card{padding:13px}}
+:root{color-scheme:light;--ink:#17251e;--field:#173f30;--chalk:#f3f3ed;--line:#dce3d9;--gold:#c9a75e;--bad:#a63a36;--cream:#fffefa;--holiday-red:#a63a36;--muted:#718077}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 10% 0%,#e7eee5,transparent 36%),linear-gradient(180deg,#f4f5ef,#f0f2ec);color:var(--ink);font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+body:before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.18;background-image:radial-gradient(#9eae9d .7px,transparent .7px);background-size:19px 19px;mask-image:linear-gradient(to bottom,black,transparent 65%)}
+header{position:sticky;top:0;z-index:20;min-height:70px;padding:13px max(20px,calc((100vw - 1120px)/2));display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;background:linear-gradient(110deg,#123c2c,#194b37 58%,#24523d);color:#fff;border-bottom:1px solid #c9a75e66;box-shadow:0 8px 28px #102e211c}
+header>a{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font-size:1.2rem;font-weight:850;letter-spacing:-.04em}header>a:before{content:"✦";display:grid;place-items:center;width:31px;height:31px;border-radius:10px;background:#ffffff16;color:#e5ca83}header a{color:#fff}header:after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,transparent,#e2c477,transparent)}header .muted{color:#d1e0d5!important}header button.ghost{background:#ffffff12;color:#f8f6ed;border-color:#ffffff35}
+main{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:30px 24px 64px}
+h1,h2,h3{line-height:1.16;letter-spacing:-.04em;color:#192b21}h1{font-size:clamp(2rem,4vw,2.8rem);font-weight:850;margin:0 0 9px}h2{font-size:1.35rem;font-weight:780;margin:0 0 12px}h3{font-size:1.03rem;font-weight:760;margin:0 0 10px}section{margin:30px 0}
+a{color:#236044;text-decoration-thickness:1px;text-underline-offset:3px}a:hover{color:#a13e37}.page-intro{margin-bottom:22px}.eyebrow{display:inline-flex;align-items:center;gap:7px;color:#8b713d;font-size:.7rem;font-weight:850;letter-spacing:.16em;text-transform:uppercase;margin-bottom:9px}.eyebrow:before{content:"";width:17px;height:2px;background:var(--gold)}
+.flash{background:#fff7e7;border:1px solid #ead8ae;border-left:4px solid var(--gold);border-radius:10px;padding:12px 15px;margin:0 0 18px}
+.card{position:relative;background:linear-gradient(145deg,#fffefa,#fff 75%);border:1px solid var(--line);border-radius:17px;padding:20px;margin-bottom:16px;box-shadow:0 12px 32px #142d2010;transition:transform .18s,border-color .18s,box-shadow .18s}.card:hover{border-color:#c8d3c7;box-shadow:0 16px 34px #142d2015}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:17px;align-items:stretch}.warn{border:1px solid #e4c77e;background:linear-gradient(135deg,#fff9e9,#fffefa)}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:.92rem}th{position:sticky;top:0;background:#f1f4ee;color:#68766d;font-size:.7rem;font-weight:850;letter-spacing:.09em;text-transform:uppercase;white-space:nowrap}td,th{padding:11px 12px;border-bottom:1px solid #e8ece5;text-align:left;vertical-align:middle}table tr:last-child td{border-bottom:0}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}table tr:hover td{background:#f8faf6}
+.total{font-size:clamp(1.8rem,4vw,2.5rem);font-weight:900;letter-spacing:-.06em;font-variant-numeric:tabular-nums;color:#173f30}
+input,select,button{font:inherit;padding:10px 12px;border:1px solid #d8e0d6;border-radius:10px;background:#fff;color:var(--ink);min-height:42px}input,select{max-width:100%}input::placeholder{color:#9aa59c}input[name=pin],input.pin{width:5.5em;letter-spacing:.3em;text-align:center}
+button,.btn{background:linear-gradient(135deg,#205b40,#153f2e);color:#fff;border:1px solid #1b5038;border-radius:10px;padding:10px 16px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;font:inherit;font-weight:750;min-height:42px;box-shadow:0 5px 12px #17432e1c;transition:filter .16s,transform .16s,box-shadow .16s}button:hover,.btn:hover{filter:brightness(1.08);box-shadow:0 8px 18px #17432e2b;transform:translateY(-1px);color:#fff}button.ghost,.btn.ghost{background:#fff;color:#294b38;border-color:#d6dfd4;box-shadow:none}button.danger{background:#fff7f5;color:#a63a36;border-color:#e9c5c1;box-shadow:none}
+button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #d8b96e;outline-offset:3px}form.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.muted{color:var(--muted);font-size:.88rem}.code{font-weight:850;letter-spacing:.15em;background:#eaf0e8;padding:5px 10px;border-radius:8px;color:#244b35}.rank{font-weight:900;color:#956f2d}
+.tab{display:inline-flex;align-items:center;justify-content:center;padding:8px 14px;border:1px solid #dce4d9;border-radius:999px;background:#fff;color:#405348;text-decoration:none;white-space:nowrap;font-size:.86rem;font-weight:700;transition:all .16s}.tab.on{background:#173f30;color:#fff;border-color:#173f30;box-shadow:0 4px 12px #173f3020}
+nav{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 22px!important;padding:7px;background:#e8eee7;border:1px solid #dce5da;border-radius:15px;width:fit-content;max-width:100%}
+.scroll{overflow-x:auto;border-radius:12px}.tall{max-height:420px;overflow:auto}.pos{display:inline-flex;align-items:center;font-size:.72rem;font-weight:800;background:#edf3ec;color:#46634d;border:1px solid #e0e9df;border-radius:999px;padding:3px 9px;white-space:nowrap}.bar{height:10px;background:linear-gradient(90deg,#1c5b3e,#c8a75e);border-radius:99px}.win{color:#1d754b;font-weight:800}
+.season-label{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border:1px solid #e5d2a455;border-radius:999px;background:#fffdf71a;color:#f5e9c9;font-size:.67rem;font-weight:850;letter-spacing:.13em;text-transform:uppercase;white-space:nowrap}.season-label:before{content:"✦";color:#e4c77e}
+.seasonal-note{display:flex;align-items:center;gap:9px;margin:0 0 17px;padding:11px 14px;border:1px solid #e8e3d2;border-left:3px solid var(--holiday-red);border-radius:0 11px 11px 0;background:linear-gradient(100deg,#f8eee7,#f8f7f0 72%);color:#58645a;font-size:.9rem}.seasonal-note:before{content:"✧";color:var(--gold)}
+.matchup-card{overflow:hidden;border:1px solid #dce4d9;border-top:3px solid #c6a45a;background:linear-gradient(145deg,#fffefa,#f1f6ef);padding:22px}.matchup-card:after{content:"DECEMBER DRAFT";position:absolute;right:14px;bottom:8px;color:#173f3008;font-size:1.25rem;font-weight:950;letter-spacing:.1em;pointer-events:none}.matchup-card h2{font-size:1.1rem;max-width:70%;margin:0}.matchup-card h2 a{text-decoration:none;color:#1a4934}.matchup-card .total{font-size:2.2rem}.scoreboard-grid{gap:12px;position:relative}.scoreboard-grid .matchup-card{min-height:150px}
+.leader-row td{background:#fbf7e9!important}.top-seed{display:inline-block;margin-left:5px;padding:3px 8px;border-radius:999px;background:#f4ead1;color:#80652f;font-size:.68rem;font-weight:850}.champion-card{border:1px solid #c6a45a!important;background:linear-gradient(120deg,#fff8e5,#fffefa 65%,#edf3e9);box-shadow:0 12px 32px #b99a4a20}.champion-card h2:before{content:"✦ ";color:#b08a37}
+dialog{background:#fffefa!important;border:1px solid #dce4d9!important;border-radius:18px!important}dialog::backdrop{background:#10281e99;backdrop-filter:blur(4px)}.card>.scroll{margin-top:10px}
+@media(max-width:760px){header{position:relative;padding:12px 15px;min-height:62px}header>a{font-size:1.08rem}main{padding:22px 14px 48px}nav{width:100%;overflow-x:auto;flex-wrap:nowrap;padding:6px}.tab{padding:8px 12px;font-size:.82rem}.card{padding:16px;border-radius:14px}td,th{padding:9px 10px}.season-label{font-size:.6rem;padding:5px 8px}}
+@media(max-width:430px){header{gap:8px}header>span{gap:6px!important}header button{padding:7px 9px;font-size:.8rem;min-height:36px}main{padding-left:11px;padding-right:11px}h1{font-size:1.9rem}.grid{grid-template-columns:minmax(0,1fr)}.matchup-card .total{font-size:1.9rem}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important;animation:none!important}}
 </style></head><body>
 <header><a href="/">December Draft</a><span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class=season-label>December Edition</span><button class=ghost id=install-app type=button>＋ Add to Home Screen</button>{% block nav %}{% endblock %}</span></header>
 <main>{% for m in get_flashed_messages() %}<div class=flash>{{ m }}</div>{% endfor %}
@@ -1992,7 +1961,7 @@ body:before{content:"";position:fixed;inset:-20px 0 0;z-index:4;pointer-events:n
 MACROS = """{% macro pl(code, id, name) %}<a href="/l/{{ code }}/player/{{ id }}">{{ name }}</a>{% endmacro %}
 {% macro mview(code, v) %}{% from 'm' import pl %}
 <p class=muted>{{ v.label }}, {{ v.dates }}{% if v.status %}, {{ v.status }}{% endif %}</p>
-<div class=grid>{% for s in v.sides %}<div class="card matchup-card">
+<div class="grid scoreboard-grid">{% for s in v.sides %}<div class="card matchup-card">
   <div style="display:flex;justify-content:space-between;align-items:baseline"><h2><a href="/l/{{ code }}/roster?team={{ s.tid }}">{{ s.team }}</a></h2>
     <span class=total>{{ '%.1f'|format(s.total if v.final else s.proj) }}</span></div>
   {% if not v.final %}<p class=muted>Projected team score. {{ '%g'|format(s.total) }} released so far.</p>
@@ -2017,7 +1986,7 @@ TABS = """<nav style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 16px">
 {% for key, label, path in [('roster','My Team','/roster'),('matchup','Matchup','/matchup'),('last','Last matchup','/last'),('pool','Pool','/pool'),('trades','Trades','/trades'),('standings','Standings','/standings'),('playoffs','Playoffs','/playoffs'),('draft','Draft','/draft'),('league','League','')] %}<a class="tab{{ ' on' if tab==key }}" href="/l/{{ l.code }}{{ path }}">{{ label }}</a>{% endfor %}</nav>"""
 
 HOME = """{% extends 'layout' %}{% block body %}
-<h1>Fantasy League</h1>
+<div class=page-intro><div class=eyebrow>THE HOLIDAY SEASON STARTS HERE</div><h1>Fantasy League</h1><p class=muted>Build your roster. Make your moves. Chase the December crown.</p></div>
 <div class=grid>
 <form class=card method=post action=/create>
   <h2>Create a league</h2>
