@@ -978,7 +978,7 @@ def trade_rows(l, mine):
         pending = t["status"] == "pending"
         recent = t["status"] == "accepted" and t["resolved"] and now - datetime.fromisoformat(t["resolved"]) < timedelta(hours=VETO_HOURS)
         rows.append({"id": t["id"], "frm": names.get(t["from_team"], "?"), "to": names.get(t["to_team"], "?"),
-                     "give": nm(t["give"]), "get": nm(t["get"]), "status": t["status"], "when": stamp(t["created"]),
+                     "give": nm(t["give"]) or "Unavailable player", "get": nm(t["get"]) or "Unavailable player", "status": t["status"], "when": stamp(t["created"]),
                      "answer": pending and mine == t["to_team"], "cancel": pending and mine == t["from_team"],
                      "veto": pending or recent, "out": pending and mine == t["from_team"],
                      "inc": pending and mine == t["to_team"]})
@@ -1218,12 +1218,14 @@ def trade_propose(code):
     if not mine:
         abort(403)
     to = request.form.get("to_team", type=int)
-    give = [int(x) for x in request.form.getlist("give") if x.isdigit()]
-    want = [int(x) for x in request.form.getlist("get") if x.isdigit()]
+    give = list(dict.fromkeys(int(x) for x in request.form.getlist("give") if x.isdigit()))
+    want = list(dict.fromkeys(int(x) for x in request.form.getlist("get") if x.isdigit()))
     if not trades_open(l):
         flash("Trades are closed (they open after the draft and end at the trade deadline).")
     elif not (give and want and to and to != mine):
         flash("Pick at least one player from each side.")
+    elif not q("select id from teams where id=? and league_id=?", (to, l["id"]), one=True):
+        flash("Choose a team in your league.")
     elif not owns(give, mine):
         flash("You can only trade away players who are on your team.")
     elif not owns(want, to):
@@ -1941,7 +1943,7 @@ header{background:#0C241F;box-shadow:none;border:0;position:relative}header:afte
 
 .winter-banner{object-fit:contain;max-height:320px;background:#0C241F}.app-bottom a{transition:color .15s,transform .15s}.app-bottom a:active{transform:scale(.94)}@media(max-width:540px){.roster-table tr{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,90px)}.roster-table select{min-height:36px}.scoreboard-grid .total{font-size:1.7rem}}@media(prefers-reduced-motion:reduce){.app-bottom a{transition:none}}/* Consistent forest panels and home dashboard */
 .card:has(table):not(.matchup-card),.roster-group{background:#18352D;color:#F7F2E8;border-color:#496259}.card:has(table):not(.matchup-card) a{color:#D8BD85}.card:has(table):not(.matchup-card) .muted,.roster-group-count{color:#b9c9bf}.card:has(table) .total{color:#F7F2E8}.roster-group-head,th{background:#23463A;color:#DCE8DF;border-color:#496259}td,th,.roster-table tr+tr{border-color:#496259}table tr:hover td{background:#23463A}.pos{background:#294D40;color:#F1E6D2}.dashboard-heading{margin:18px 0}.dashboard-heading h1{margin:3px 0}.dashboard-card{margin:12px 0;padding:20px 16px 14px}.dashboard-title{display:flex;align-items:center;justify-content:space-between;gap:10px}.dashboard-title h2{margin:0;font-size:1.25rem}.dashboard-title a{font-size:.78rem;white-space:nowrap}.dashboard-scores{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;text-align:center;margin:14px 0}.dashboard-scores>div{display:flex;flex-direction:column;gap:5px;min-width:0}.dashboard-team{overflow-wrap:anywhere;font-weight:650}.dashboard-scores strong,.dashboard-rank strong{font-size:2.25rem;font-variant-numeric:tabular-nums;color:#F1E6D2;line-height:1.1}.dashboard-rank{display:flex;gap:16px;align-items:center;margin:18px 0 6px}.home-shortcuts a{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;min-height:96px;padding:15px}.home-shortcuts svg{width:24px;height:24px;stroke:#D8BD85;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.home-shortcuts small{color:#b9c9bf}.dashboard-league-tools{margin:18px 0}.dashboard-league-tools summary{cursor:pointer;color:#D8BD85;padding:10px 0}#schedule{scroll-margin-top:20px}
-</style></head><body>
+.trade-picker{max-height:340px;overflow:auto;border:1px solid #496259;border-radius:12px;margin:8px 0}.trade-picker label{display:flex;align-items:center;gap:10px;padding:10px;border-bottom:1px solid #496259;cursor:pointer;min-height:48px}.trade-picker label:has(input:checked){background:#294D40}.trade-picker input{width:20px;height:20px;flex:none;accent-color:#D8BD85}.trade-picker small,.trade-sides small{display:block;color:#b9c9bf;font-size:.75rem}.trade-section{display:flex;justify-content:space-between;margin:18px 0 8px}.trade-offer{background:#102D25;border:1px solid #496259;border-radius:12px;padding:12px;margin:8px 0}.trade-meta,.trade-actions{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.trade-actions{justify-content:flex-start}.trade-actions:empty{display:none}.trade-sides{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:center;margin:14px 0;overflow-wrap:anywhere}.trade-sides>span{color:#D8BD85}.trade-status{font-size:.75rem;border:1px solid #647c70;border-radius:20px;padding:3px 9px}.status-pending{color:#D8BD85}.status-accepted{color:#a9d7b8}.status-declined,.status-cancelled,.status-vetoed{color:#c6bdb7}.trade-actions button{min-height:42px}</style></head><body>
 <header><a href="/">December Draft</a><span style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class=season-label>December Edition</span><button class=ghost id=install-app type=button>＋ Add to Home Screen</button>{% block nav %}{% endblock %}</span></header>
 <main>{% for m in get_flashed_messages() %}<div class=flash>{{ m }}</div>{% endfor %}
 {% block body %}{% endblock %}</main>
@@ -2083,9 +2085,9 @@ ROSTER = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from 'm
   {% for t in teams %}<option value="{{ t.id }}" {{ 'selected' if t.id==team.id }}>{{ t.name }}</option>{% endfor %}</select><noscript><button>Show</button></noscript></form>
 {% if mine and pending %}<div class="card warn"><h3>Pending moves</h3>
 {% for t in pending %}<div style="padding:6px 0;border-bottom:1px solid var(--line)">
-  {% if t.out %}<b>Outgoing:</b> you give {{ t.give }} to <b>{{ t.to }}</b> for {{ t.get }}
+  {% if t.out %}<b>Outgoing:</b> you give {{ t.give }} to <b>{{ t.to }}</b> for {{ t['get'] }}
     <form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/cancel" style="display:inline"><button class=ghost>Cancel</button></form>
-  {% else %}<b>Incoming:</b> <b>{{ t.frm }}</b> gives {{ t.give }} for your {{ t.get }}
+  {% else %}<b>Incoming:</b> <b>{{ t.frm }}</b> gives {{ t.give }} for your {{ t['get'] }}
     <form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/accept" style="display:inline"><button>Accept</button></form>
     <form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/decline" style="display:inline"><button class=danger>Decline</button></form>{% endif %}</div>{% endfor %}</div>{% endif %}
 {% if over and mine %}<div class="card warn"><b>Your roster has {{ size }} players, over the {{ roster_max }} limit.</b> The extra players sit on a temporary bench slot, and your starters are locked until you drop down to {{ roster_max }}.</div>{% endif %}
@@ -2234,21 +2236,22 @@ TRADES = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
   <form method=post action="/l/{{ l.code }}/trade/propose" style="margin-top:12px">
     <input type=hidden name=to_team value="{{ with_id }}">{% if warn %}<input type=hidden name=alpha_ok value=1>{% endif %}
     <div class=grid>
-      <div><b>You give</b><select name=give multiple size=10 style="width:100%">{% for p in my_roster %}<option value="{{ p.id }}" {{ 'selected' if p.id in pre_give }}>{{ p.name }} ({{ p.position }}, {{ p.holiday }})</option>{% endfor %}</select></div>
-      <div><b>You get from {{ names[with_id] }}</b><select name=get multiple size=10 style="width:100%">{% for p in their_roster %}<option value="{{ p.id }}" {{ 'selected' if p.id in pre_get }}>{{ p.name }} ({{ p.position }}, {{ p.holiday }})</option>{% endfor %}</select></div></div>
-    <p><button>{{ 'Send anyway' if warn else 'Send request' }}</button> <span class=muted>Hold Ctrl or Cmd to pick several. If a trade leaves a team with more than 20 players, the extras sit on a temporary bench slot and its starters stay locked until it drops back down.</span></p></form>
+      <div><b>You give</b><div class=trade-picker>{% for p in my_roster %}<label><input type=checkbox name=give value="{{ p.id }}" {{ 'checked' if p.id in pre_give }}><span><b>{{ p.name }}</b><small>{{ p.position }} · {{ p.holiday }}</small></span></label>{% endfor %}</div></div>
+      <div><b>You receive from {{ names[with_id] }}</b><div class=trade-picker>{% for p in their_roster %}<label><input type=checkbox name=get value="{{ p.id }}" {{ 'checked' if p.id in pre_get }}><span><b>{{ p.name }}</b><small>{{ p.position }} · {{ p.holiday }}</small></span></label>{% endfor %}</div></div></div>
+    <p><button>{{ 'Send anyway' if warn else 'Send request' }}</button> <span class=muted>Tap the players you want on each side. If a trade leaves a team with more than 20 players, the extras sit on a temporary bench slot and its starters stay locked until it drops back down.</span></p></form>
   {% elif pre_give %}<p class=muted>Choose a team above to see who you can trade for.</p>{% endif %}{% endif %}</div>
 {% elif a %}<p class=muted>Create or join a team to trade.</p>
 {% else %}<p class=muted>Sign in as a team manager to trade.</p>{% endif %}
 <div class=card><h3>Trade requests</h3>
-{% for t in rows %}<div style="padding:8px 0;border-bottom:1px solid var(--line)">
-  <b>{{ t.frm }}</b> gives {{ t.give }} <b>to {{ t.to }}</b> for {{ t.get }}
-  <span class=pos>{{ t.status }}</span> <span class=muted>{{ t.when }}</span>
-  {% if t.answer %}<form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/accept" style="display:inline"><button>Accept</button></form>
-  <form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/decline" style="display:inline"><button class=danger>Decline</button></form>{% endif %}
-  {% if t.cancel %}<form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/cancel" style="display:inline"><button class=ghost>Cancel request</button></form>{% endif %}
-  {% if owner and t.veto %}<form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/veto" style="display:inline" onsubmit="return confirm('Veto this trade?')"><button class=danger>Veto</button></form>{% endif %}</div>
-{% else %}<p class=muted>No trade requests yet.</p>{% endfor %}
+{% for heading, group in [('Incoming', rows|selectattr('inc')|list), ('Outgoing', rows|selectattr('out')|list), ('League activity', rows|rejectattr('inc')|rejectattr('out')|list)] %}
+<h4 class=trade-section>{{ heading }} <span class=pos>{{ group|length }}</span></h4>
+{% for t in group %}<article class=trade-offer><div class=trade-meta><span class="trade-status status-{{ t.status }}">{{ t.status|capitalize }}</span><small class=muted>{{ t.when }}</small></div>
+<div class=trade-sides><div><small>{{ t.frm }} sends</small><b>{{ t.give }}</b></div><span aria-hidden=true>⇄</span><div><small>{{ t.to }} sends</small><b>{{ t['get'] }}</b></div></div>
+<div class=trade-actions>{% if t.answer %}<form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/accept" onsubmit="return confirm('Accept this trade and exchange the listed players?')"><button>Accept</button></form>
+<form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/decline"><button class=danger>Decline</button></form>{% endif %}
+{% if t.cancel %}<form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/cancel"><button class=ghost>Cancel request</button></form>{% endif %}
+{% if owner and t.veto %}<form method=post action="/l/{{ l.code }}/trade/{{ t.id }}/veto" onsubmit="return confirm('Veto this trade?')"><button class=danger>Veto</button></form>{% endif %}</div></article>
+{% else %}<p class=muted>No {{ heading|lower }} trades.</p>{% endfor %}{% endfor %}
 {% if owner %}<p class=muted>As owner you can veto a pending trade, or undo an accepted one for {{ veto_hours }} hours.</p>{% endif %}</div>
 {% endblock %}"""
 
