@@ -2187,6 +2187,12 @@ header{background:#0C241F;box-shadow:none;border:0;position:relative}header:afte
   }
 })();
 </script>
+<style>
+dialog[id="release-notes"]{background:#18352D!important;color:#F7F2E8!important;border:1px solid #496259!important;border-radius:17px!important;color-scheme:dark}
+dialog[id="release-notes"] li,dialog[id="release-notes"] h2{color:#F7F2E8!important}
+dialog[id="release-notes"] button[value="close"],dialog[id="release-notes"] button[aria-label="Close update notes"]{background:#D8BD85!important;color:#18352D!important;border:1px solid #D8BD85!important}
+dialog[id="release-notes"] button[value="dismiss"]{background:#18352D!important;color:#F7F2E8!important;border:1px solid #D8BD85!important}
+</style>
 <dialog id="release-notes" aria-labelledby="release-title" style="width:min(92vw,420px);max-height:85vh;overflow:auto;border:1px solid #d8bd85;border-radius:18px;padding:22px;background:#18352d;color:#f7f2e8;box-shadow:0 18px 70px #0008">
 <div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><span style="color:#d8bd85;font-size:.75rem;letter-spacing:.12em">DECEMBER DRAFT · v1.16</span><form method="dialog" style="margin:0"><button type="submit" aria-label="Close update notes" style="padding:4px 12px">×</button></form></div>
 <h2 id="release-title" style="font-family:Georgia,serif;color:#f7f2e8;margin:12px 0 6px">What's new</h2>
