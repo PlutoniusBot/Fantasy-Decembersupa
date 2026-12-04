@@ -349,7 +349,18 @@ def ensure_progression_tables():
             primary key (league_id, round, player_id)
         )
     """)
-    for table in ("league_release_schedules", "matchup_progression_runs", "matchup_progression", "player_power_history"):
+    database.execute("""
+        create table if not exists public.player_power_manual (
+            id bigserial primary key,
+            league_id bigint not null references public.leagues(id) on delete cascade,
+            player_id bigint not null,
+            player_name text not null,
+            old_power integer not null,
+            new_power integer not null,
+            changed_at text not null
+        )
+    """)
+    for table in ("league_release_schedules", "matchup_progression_runs", "matchup_progression", "player_power_history", "player_power_manual"):
         database.execute(f"alter table public.{table} enable row level security")
     database.commit()
     _PROGRESSION_TABLES_READY = True
@@ -1537,9 +1548,45 @@ def owner_progression(code):
     rows = [dict(p, pw=power_of(p), changes=changes[p["id"]],
                  net=sum(h["new_power"] - h["old_power"] for h in changes[p["id"]])) for p in players]
     rows.sort(key=lambda p: (-p["net"], p["name"]))
-    return page(OWNER_PROGRESSION, l, "league", rows=rows, history=history,
+    manual = q("select * from public.player_power_manual where league_id=? order by id desc", (l["id"],))
+    import secrets
+    token = session.get("power_edit_token") or secrets.token_urlsafe(32)
+    session["power_edit_token"] = token
+    return page(OWNER_PROGRESSION, l, "league", rows=rows, history=history, manual=manual, token=token,
                 ups=sum(h["new_power"] > h["old_power"] for h in history),
                 downs=sum(h["new_power"] < h["old_power"] for h in history))
+
+@app.post("/l/<code>/owner/progression/<int:pid>")
+def owner_adjust_power(code, pid):
+    l = need_owner(code)
+    import hmac
+    token = session.get("power_edit_token", "")
+    if not token or not hmac.compare_digest(token, request.form.get("token", "")):
+        abort(403)
+    delta = request.form.get("delta", type=int)
+    expected = request.form.get("expected", type=int)
+    if delta not in (-1, 1):
+        abort(400)
+    ensure_progression_tables()
+    database = db()
+    try:
+        p = database.execute("select * from players where id=? and league_id=? for update", (pid, l["id"])).fetchone()
+        if not p:
+            abort(404)
+        old = power_of(p)
+        new = old + delta
+        if expected != old or not 0 <= new <= 7:
+            flash("Power changed or is at its limit. Review the current value.")
+        else:
+            database.execute("update players set power=? where id=? and league_id=?", (new, pid, l["id"]))
+            database.execute("insert into public.player_power_manual(league_id,player_id,player_name,old_power,new_power,changed_at) values(?,?,?,?,?,?)",
+                             (l["id"], pid, p["name"], old, new, nowt().isoformat()))
+            flash(f"{p['name']}: power {old} to {new}. Current score unchanged.")
+        database.commit()
+    except Exception:
+        database.connection.rollback()
+        raise
+    return redirect(f"/l/{code}/owner/progression")
 
 @app.route("/l/<code>/values")
 def values(code):
@@ -2416,17 +2463,25 @@ OWNER_PROGRESSION = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %
 <p class=muted>Owner only · Recorded matchup power changes</p>
 <p><a href="/l/{{ l.code }}">Back to league</a></p>
 <div class=card><strong style="color:#9ed7aa">{{ ups }} upgrades</strong> · <strong style="color:#f0a39a">{{ downs }} downgrades</strong>
-<p class=muted>Individual history is recorded from this update onward. Earlier changes and manual edits are not reconstructed.</p></div>
+<p class=muted>Individual history is recorded from this update onward. Earlier changes are not reconstructed. Manual adjustments made here are listed separately.</p></div>
 <h2>Current player power</h2>
 {% for p in rows %}
 <details class=card style="margin:8px 0;padding:12px">
 <summary style="cursor:pointer"><strong>{{ p.name }}</strong> · Power {{ p.pw }}
 {% if p.net %}<span style="color:{{ '#9ed7aa' if p.net > 0 else '#f0a39a' }}">({{ '%+d'|format(p.net) }})</span>{% endif %}
 <p class=muted style="margin:4px 0">{{ p.position }} · {{ p.tname or 'Free agent' }}</p></summary>
+<form method=post action="/l/{{ l.code }}/owner/progression/{{ p.id }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+<input type=hidden name=token value="{{ token }}"><input type=hidden name=expected value="{{ p.pw }}">
+<button name=delta value="-1" {% if p.pw <= 0 %}disabled{% endif %}>−1 power</button>
+<button name=delta value="1" {% if p.pw >= 7 %}disabled{% endif %}>+1 power</button>
+</form><p class=muted>Changes future score rolls, not the current predetermined score.</p>
 {% for h in p.changes %}<p>Week {{ h.round }} · {{ h.old_power }} → {{ h.new_power }} <strong style="color:{{ '#9ed7aa' if h.new_power > h.old_power else '#f0a39a' }}">{{ '%+d'|format(h.new_power-h.old_power) }}</strong></p>
 {% else %}<p class=muted>No recorded changes yet.</p>{% endfor %}
 </details>
 {% endfor %}
+<h2>Manual adjustment history</h2>
+{% for h in manual %}<div class=card style="margin:8px 0;padding:12px"><strong>{{ h.player_name }}</strong><p class=muted>{{ h.changed_at[:16]|replace('T',' ') }} EST · Manual</p>{{ h.old_power }} → {{ h.new_power }}</div>
+{% else %}<p class=muted>No manual adjustments yet.</p>{% endfor %}
 <h2>Matchup history</h2>
 {% for h in history %}<div class=card style="margin:8px 0;padding:12px"><strong>{{ h.player_name }}</strong><p class=muted>Week {{ h.round }} · {{ h.position }}</p>{{ h.old_power }} → {{ h.new_power }}</div>
 {% else %}<p class=muted>History will appear when a matchup finalizes.</p>{% endfor %}
