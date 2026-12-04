@@ -360,7 +360,15 @@ def ensure_progression_tables():
             changed_at text not null
         )
     """)
-    for table in ("league_release_schedules", "matchup_progression_runs", "matchup_progression", "player_power_history", "player_power_manual"):
+    database.execute("""
+        create table if not exists public.dispatch_editions (
+            league_id bigint not null references public.leagues(id) on delete cascade,
+            round integer not null,
+            articles text not null,
+            primary key (league_id, round)
+        )
+    """)
+    for table in ("league_release_schedules", "matchup_progression_runs", "matchup_progression", "player_power_history", "player_power_manual", "dispatch_editions"):
         database.execute(f"alter table public.{table} enable row level security")
     database.commit()
     _PROGRESSION_TABLES_READY = True
@@ -1813,6 +1821,81 @@ def top_scorers(l):
              "score": v, "did": did(p, v), "pct": max(4, round(100 * v / top)) if top > 0 else 4}
             for v, p in rows], label
 
+def dispatch_edition(l, r):
+    """Persist one shared fictional scouting edition per matchup."""
+    import json
+    saved = q("select articles from public.dispatch_editions where league_id=? and round=?", (l["id"], r), one=True)
+    if saved:
+        return json.loads(saved["articles"])
+    if nowt() < day(l, r, 0) or nowt() >= end_at(l, r):
+        return []
+    players = q("select id,name,position,holiday,team_id,perf from players where league_id=? order by id", (l["id"],))
+    seen = defaultdict(int)
+    for row in q("select articles from public.dispatch_editions where league_id=? and round<?", (l["id"], r)):
+        for article in json.loads(row["articles"]):
+            seen[article["id"]] += 1
+    rng = random.Random(f"dispatch-v1:{l['id']}:{r}")
+    selected = []
+    for position in POSITIONS:
+        group = [p for p in players if pos(p["position"]) == position]
+        rng.shuffle(group)
+        group.sort(key=lambda p: seen[p["id"]])
+        selected.extend(group[:4])
+    free = [p for p in players if p["team_id"] is None and p["id"] not in {x["id"] for x in selected}]
+    rng.shuffle(free)
+    free.sort(key=lambda p: seen[p["id"]])
+    selected.extend(free[:4])
+    rng.shuffle(selected)
+    headlines = {
+        1: ["A breakout brewing?", "Momentum building", "One to watch", "Promising signs", "A festive surprise?"],
+        -1: ["A difficult week ahead?", "Questions over form", "Caution advised", "Pressure mounting", "A chilly outlook"],
+        0: ["Mixed signals", "Steady preparations", "An uncertain outlook", "Quiet on the scouting front", "Wait and see"]
+    }
+    reports = {
+        1: ["Scouts are optimistic about {name}'s preparations. A stronger-than-usual showing could be on the cards.",
+            "Word around the winter village suggests {name} may have extra momentum this matchup.",
+            "Analysts have flagged {name} as a possible breakout candidate. A power increase is not out of the question.",
+            "Festive preparations seem to be going smoothly for {name}. Managers may want to keep an eye on this one."],
+        -1: ["Insiders have raised questions about {name}'s recent form. Expectations may need tempering.",
+             "The scouting desk is cautious about {name}. A quieter performance could be ahead.",
+             "Rumors suggest {name} may struggle to find momentum this week. Nothing is certain yet.",
+             "The outlook for {name} is somewhat frosty, with analysts warning of possible inconsistency."],
+        0: ["Reports on {name} are mixed. The scouting desk is waiting for more evidence.",
+            "{name} has kept a low profile during preparations. There is little consensus about this week's outlook.",
+            "Analysts are divided on {name}'s prospects. A surprise in either direction remains possible.",
+            "No clear trend has emerged for {name}. Managers should weigh the usual projections."]
+    }
+    articles = []
+    for p in selected:
+        actual = max(-1, min(1, p["perf"] or 0))
+        roll_ = rng.random()
+        hint = actual if roll_ < .5 else 0 if roll_ < .8 else rng.choice([v for v in (-1,0,1) if v != actual])
+        articles.append(dict(id=p["id"], name=p["name"], position=pos(p["position"]), holiday=p["holiday"],
+                             headline=rng.choice(headlines[hint]), body=rng.choice(reports[hint]).format(name=p["name"])))
+    database = db()
+    database.execute("insert into public.dispatch_editions(league_id,round,articles) values(?,?,?) on conflict (league_id,round) do nothing",
+                     (l["id"], r, json.dumps(articles)))
+    database.commit()
+    saved = q("select articles from public.dispatch_editions where league_id=? and round=?", (l["id"], r), one=True)
+    return json.loads(saved["articles"])
+
+@app.route("/l/<code>/news")
+def dispatch_page(code):
+    import json
+    l = league_or_404(code)
+    if not who(l):
+        abort(403)
+    ensure_progression_tables()
+    nr = next_round(l)
+    if nr and l["start_date"]:
+        dispatch_edition(l, nr)
+    editions = q("select round,articles from public.dispatch_editions where league_id=? order by round desc", (l["id"],))
+    available = [e["round"] for e in editions]
+    chosen = request.args.get("week", type=int)
+    chosen = chosen if chosen in available else (available[0] if available else None)
+    articles = next((json.loads(e["articles"]) for e in editions if e["round"] == chosen), [])
+    return page(DISPATCH, l, "news", articles=articles, editions=available, chosen=chosen)
+
 @app.route("/")
 def home():
     l = q("select * from leagues where code=?", (session.get("last", ""),), one=True)
@@ -2062,8 +2145,8 @@ header{background:#0C241F;box-shadow:none;border:0;position:relative}header:afte
 <main>{% for m in get_flashed_messages() %}<div class=flash>{{ m }}</div>{% endfor %}
 {% if request.path != '/' %}<div class="holiday-lights" aria-hidden="true"><svg viewBox="0 0 360 44" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8 Q45 30 90 8 Q135 30 180 8 Q225 30 270 8 Q315 30 360 8" fill="none" stroke="#789184" stroke-width="1.7"/>{% for x,y,c in [(15,14.11,'#E56B65'),(45,19,'#F3C76C'),(75,14.11,'#79C8A0'),(105,14.11,'#8FC9EE'),(135,19,'#E56B65'),(165,14.11,'#F3C76C'),(195,14.11,'#79C8A0'),(225,19,'#8FC9EE'),(255,14.11,'#E56B65'),(285,14.11,'#F3C76C'),(315,19,'#79C8A0'),(345,14.11,'#8FC9EE')] %}<g transform="translate({{ x }} {{ y }})"><path d="M0 0 V5" stroke="#789184" stroke-width="1.7"/><rect x="-2.5" y="4" width="5" height="5" rx="1" fill="#789184"/><ellipse cy="14" rx="4" ry="6" fill="{{ c }}" style="filter:drop-shadow(0 0 3px {{ c }})"/><ellipse cx="-1.2" cy="12" rx="1" ry="2" fill="#fff" opacity=".55"/></g>{% endfor %}</svg></div>{% endif %}
 {% block body %}{% endblock %}</main>
-{% set navcode = l.code if l is defined else secret_code|default('') %}{% if navcode %}<div class="app-bottom" role="navigation" aria-label="Main navigation"><a href="/" class="{{ 'active' if request.path == '/' else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v11h-6v-7H9v7H3z"/></svg>Home</a><a href="/l/{{ navcode }}/matchup" class="{{ 'active' if tab|default('') == 'matchup' else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 16M20 4 4 20M4 4v5m0-5h5m11 0v5m0-5h-5"/></svg>Matchups</a><a href="/l/{{ navcode }}/roster" class="{{ 'active' if tab|default('') == 'roster' else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M5 21v-3a7 7 0 0 1 14 0v3"/></svg>My Team</a><a href="/l/{{ navcode }}" class="{{ 'active' if tab|default('') == 'league' else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v7a4 4 0 0 1-8 0zM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v6m-4 1h8"/></svg>League</a><button type="button" class="more-nav {{ 'active' if tab|default('') in ['last','pool','trades','standings','playoffs','draft'] else '' }}" id="more-nav" aria-haspopup="dialog" aria-controls="more-sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button></div>
-<dialog id="more-sheet" aria-labelledby="more-title"><div class="more-handle"></div><div class="more-heading"><h2 id="more-title">Explore the league</h2><form method="dialog"><button class="more-close" aria-label="Close menu">×</button></form></div><div class="more-grid">{% for key,label,path,shape in [('last','Last matchup','/last','M3 12a9 9 0 1 0 3-7M3 4v8h8M12 7v5l3 2'),('pool','Free agents','/pool','M12 3v18M3 12h18'),('trades','Trades','/trades','M3 7h18l-4-4m4 4-4 4M21 17H3l4-4m-4 4 4 4'),('standings','Standings','/standings','M3 20V11h5v9m2 0V4h5v16m2 0v-6h4v6'),('playoffs','Playoffs','/playoffs','M8 3h8v7a4 4 0 0 1-8 0zM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v6m-4 1h8'),('draft','Draft','/draft','M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5'),('schedule','Schedule','#schedule','M4 6h16v15H4zM8 3v6m8-6v6M4 11h16')] %}<a href="/l/{{ navcode }}{{ path }}" class="{{ 'selected' if tab|default('') == key else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ shape }}"/></svg><span>{{ label }}</span></a>{% endfor %}</div></dialog>
+{% set navcode = l.code if l is defined else secret_code|default('') %}{% if navcode %}<div class="app-bottom" role="navigation" aria-label="Main navigation"><a href="/" class="{{ 'active' if request.path == '/' else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v11h-6v-7H9v7H3z"/></svg>Home</a><a href="/l/{{ navcode }}/matchup" class="{{ 'active' if tab|default('') == 'matchup' else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 16M20 4 4 20M4 4v5m0-5h5m11 0v5m0-5h-5"/></svg>Matchups</a><a href="/l/{{ navcode }}/roster" class="{{ 'active' if tab|default('') == 'roster' else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M5 21v-3a7 7 0 0 1 14 0v3"/></svg>My Team</a><a href="/l/{{ navcode }}" class="{{ 'active' if tab|default('') == 'league' else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v7a4 4 0 0 1-8 0zM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v6m-4 1h8"/></svg>League</a><button type="button" class="more-nav {{ 'active' if tab|default('') in ['last','pool','trades','standings','playoffs','draft','news'] else '' }}" id="more-nav" aria-haspopup="dialog" aria-controls="more-sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button></div>
+<dialog id="more-sheet" aria-labelledby="more-title"><div class="more-handle"></div><div class="more-heading"><h2 id="more-title">Explore the league</h2><form method="dialog"><button class="more-close" aria-label="Close menu">×</button></form></div><div class="more-grid">{% for key,label,path,shape in [('news','News','/news','M4 4h16v16H4zM7 8h10M7 12h10M7 16h6'),('last','Last matchup','/last','M3 12a9 9 0 1 0 3-7M3 4v8h8M12 7v5l3 2'),('pool','Free agents','/pool','M12 3v18M3 12h18'),('trades','Trades','/trades','M3 7h18l-4-4m4 4-4 4M21 17H3l4-4m-4 4 4 4'),('standings','Standings','/standings','M3 20V11h5v9m2 0V4h5v16m2 0v-6h4v6'),('playoffs','Playoffs','/playoffs','M8 3h8v7a4 4 0 0 1-8 0zM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4m-4 2v6m-4 1h8'),('draft','Draft','/draft','M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5'),('schedule','Schedule','#schedule','M4 6h16v15H4zM8 3v6m8-6v6M4 11h16')] %}<a href="/l/{{ navcode }}{{ path }}" class="{{ 'selected' if tab|default('') == key else '' }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ shape }}"/></svg><span>{{ label }}</span></a>{% endfor %}</div></dialog>
 <script>(()=>{const b=document.getElementById("more-nav"),d=document.getElementById("more-sheet");if(!b||!d)return;b.addEventListener("click",()=>{d.showModal();b.setAttribute("aria-expanded","true")});d.addEventListener("close",()=>{b.setAttribute("aria-expanded","false");b.focus()});d.addEventListener("click",e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close()}});d.querySelectorAll("a").forEach(a=>a.addEventListener("click",()=>d.close()));})();</script>{% endif %}
 
 <dialog id=install-help style="position:relative;max-width:390px;width:calc(100% - 32px);border:0;border-radius:12px;padding:22px;box-shadow:0 12px 45px #0005;color:var(--ink)" data-secret-code="{{ l.code if l is defined else (secret_code|default('')) }}">
@@ -2125,12 +2208,25 @@ AUTH_NAV = """{% block nav %}
 TABS = """<nav class="legacy-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:0 0 16px">
 {% for key, label, path in [('roster','My Team','/roster'),('matchup','Matchup','/matchup'),('last','Last matchup','/last'),('pool','Pool','/pool'),('trades','Trades','/trades'),('standings','Standings','/standings'),('playoffs','Playoffs','/playoffs'),('draft','Draft','/draft'),('league','League','')] %}<a class="tab{{ ' on' if tab==key }}" href="/l/{{ l.code }}{{ path }}">{{ label }}</a>{% endfor %}</nav>"""
 
+DISPATCH = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
+<section style="background:#f1e6d2;color:#18352d;border-radius:12px;padding:20px 16px;text-align:center;border:1px solid #d8bd85">
+<div style="font-size:.7rem;letter-spacing:2px;text-transform:uppercase">December Draft · North Pole Press</div>
+<h1 style="font-family:Georgia,serif;color:#18352d;font-size:2rem;margin:12px 0">The December Dispatch</h1>
+<div style="border-top:3px double #18352d;border-bottom:1px solid #18352d;padding:8px"> {% if chosen %}Week {{ chosen }} · Scouting edition{% else %}Awaiting first edition{% endif %}</div>
+<p style="font-size:.8rem">Fictional rumors and predictions. Some reports are deliberately unreliable; no outcome is guaranteed.</p>
+</section>
+{% if editions %}<form method=get style="margin:14px 0"><label>Edition <select name=week>{% for r in editions %}<option value="{{ r }}" {% if r==chosen %}selected{% endif %}>Week {{ r }}</option>{% endfor %}</select></label><button>Read</button></form>{% endif %}
+{% for article in articles %}<article class=card style="margin:12px 0;padding:16px"><div class=muted style="font-size:.72rem;text-transform:uppercase;letter-spacing:1px">{{ article.position }} · {{ article.holiday or 'December' }}</div><h2 style="font-family:Georgia,serif;margin:8px 0">{{ article.headline }}</h2><strong>{{ article.name }}</strong><p>{{ article.body }}</p></article>
+{% else %}<div class=card><p class=muted>The first edition arrives when your matchup begins.</p></div>{% endfor %}
+{% endblock %}"""
+
 HOME = """{% extends 'layout' %}{% block body %}
 <img class="winter-banner" src="/static/december-banner.png" alt="December Draft winter village"><div class="holiday-lights" aria-hidden="true"><svg viewBox="0 0 360 44" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"><path d="M0 8 Q45 30 90 8 Q135 30 180 8 Q225 30 270 8 Q315 30 360 8" fill="none" stroke="#789184" stroke-width="1.7"/>{% for x,y,c in [(15,14.11,'#E56B65'),(45,19,'#F3C76C'),(75,14.11,'#79C8A0'),(105,14.11,'#8FC9EE'),(135,19,'#E56B65'),(165,14.11,'#F3C76C'),(195,14.11,'#79C8A0'),(225,19,'#8FC9EE'),(255,14.11,'#E56B65'),(285,14.11,'#F3C76C'),(315,19,'#79C8A0'),(345,14.11,'#8FC9EE')] %}<g transform="translate({{ x }} {{ y }})"><path d="M0 0 V5" stroke="#789184" stroke-width="1.7"/><rect x="-2.5" y="4" width="5" height="5" rx="1" fill="#789184"/><ellipse cy="14" rx="4" ry="6" fill="{{ c }}" style="filter:drop-shadow(0 0 3px {{ c }})"/><ellipse cx="-1.2" cy="12" rx="1" ry="2" fill="#fff" opacity=".55"/></g>{% endfor %}</svg></div>{% if dashboard_team %}
 <div class="dashboard-heading"><span class=muted>{{ dashboard_league }}</span><h1>{{ dashboard_team.name }}</h1></div>
 <section class="card dashboard-card"><div class=dashboard-title><h2>Current matchup</h2><a href="/l/{{ secret_code }}/matchup">Details →</a></div>
 {% if dashboard_match %}<p class=muted>{{ dashboard_match.label }} · {{ dashboard_match.dates }}</p><div class=dashboard-scores>{% for side in dashboard_match.sides %}<div><span class=dashboard-team>{{ side.team }}</span><strong>{{ '%.1f'|format(side.total) }}</strong><small class=muted>Projected {{ '%.1f'|format(side.proj) }}</small></div>{% endfor %}</div><p class=muted>Released points this matchup</p>{% else %}<p class=muted>No current matchup scheduled.</p>{% endif %}</section>
 <section class="card dashboard-card"><div class=dashboard-title><h2>League standing</h2><a href="/l/{{ secret_code }}/standings">Full standings →</a></div><div class=dashboard-rank><strong>#{{ dashboard_rank }}</strong><div><b>of {{ dashboard_count }} teams</b><div class=muted>{{ dashboard_team.w }}–{{ dashboard_team.l }}{% if dashboard_team.t %}–{{ dashboard_team.t }}{% endif %} record · {{ '%.1f'|format(dashboard_team.pf) }} points for</div></div></div></section>
+<a href="/l/{{ secret_code }}/news" class="card" style="display:block;text-decoration:none;margin:12px 0;padding:16px"><span class=muted style="font-size:.72rem;letter-spacing:1px">WEEKLY SCOUTING EDITION</span><h2 style="font-family:Georgia,serif;margin:6px 0">The December Dispatch</h2><p class=muted style="margin:0">Player rumors, breakout candidates and scouting reports →</p></a>
 <div class=home-shortcuts>{% for title,subtitle,path,shape in [('Leaderboard','League rankings','/standings','M4 20V10h4v10m2 0V4h4v16m2 0v-7h4v7'),('Trades','Manage offers','/trades','M3 7h17l-4-4m4 4-4 4M21 17H4l4-4m-4 4 4 4'),('Free Agents','Explore player pool','/pool','M12 5v14M5 12h14'),('Schedule','Upcoming matchups','#schedule','M4 6h16v15H4zM8 3v6m8-6v6M4 11h16')] %}<a href="/l/{{ secret_code }}{{ path }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ shape }}"/></svg><b>{{ title }}</b><small>{{ subtitle }}</small></a>{% endfor %}</div>
 <details class=dashboard-league-tools><summary>Join or create another league</summary>
 {% endif %}
