@@ -337,7 +337,19 @@ def ensure_progression_tables():
             primary key (league_id, round, position)
         )
     """)
-    for table in ("league_release_schedules", "matchup_progression_runs", "matchup_progression"):
+    database.execute("""
+        create table if not exists public.player_power_history (
+            league_id bigint not null references public.leagues(id) on delete cascade,
+            round integer not null,
+            player_id bigint not null,
+            player_name text not null,
+            position text not null,
+            old_power integer not null,
+            new_power integer not null,
+            primary key (league_id, round, player_id)
+        )
+    """)
+    for table in ("league_release_schedules", "matchup_progression_runs", "matchup_progression", "player_power_history"):
         database.execute(f"alter table public.{table} enable row level security")
     database.commit()
     _PROGRESSION_TABLES_READY = True
@@ -481,7 +493,7 @@ def drift(kind, pw):
               - (1 if pw > 0 and random.random() < chance else 0)
 
 def apply_matchup_progression(lid, round_):
-    """Apply performance-driven power changes once and save only position totals."""
+    """Apply performance-driven power changes once and save position totals and owner history."""
     ensure_progression_tables()
     database = db()
     try:
@@ -493,7 +505,7 @@ def apply_matchup_progression(lid, round_):
             database.commit()
             return
         counts = {name: {"upgrades": 0, "downgrades": 0} for name in POSITIONS}
-        players = q("select id, position, power, perf from players where league_id=?", (lid,))
+        players = q("select id, name, position, power, perf from players where league_id=?", (lid,))
         for player in players:
             current = DEFAULT_POWER[pos(player["position"])] if player["power"] is None else player["power"]
             performance = player["perf"] or 0
@@ -505,6 +517,10 @@ def apply_matchup_progression(lid, round_):
             if updated != current:
                 database.execute("update players set power=? where id=?", (updated, player["id"]))
                 group = pos(player["position"])
+                database.execute(
+                    "insert into public.player_power_history(league_id,round,player_id,player_name,position,old_power,new_power) "
+                    "values(?,?,?,?,?,?,?)",
+                    (lid, round_, player["id"], player["name"], group, current, updated))
                 counts[group]["upgrades" if updated > current else "downgrades"] += 1
         for name in POSITIONS:
             database.execute(
@@ -1508,6 +1524,23 @@ def draft_schedule(code):
         flash(f"Draft scheduled for {when_text(when.isoformat())}. It needs at least 4 teams to start.")
     return redirect(f"/l/{code}")
 
+@app.route("/l/<code>/owner/progression")
+def owner_progression(code):
+    l = need_owner(code)
+    ensure_progression_tables()
+    history = q("select * from public.player_power_history where league_id=? order by round desc, player_name", (l["id"],))
+    players = q("select p.*, t.name tname from players p left join teams t on t.id=p.team_id "
+                "where p.league_id=? order by p.name", (l["id"],))
+    changes = defaultdict(list)
+    for h in history:
+        changes[h["player_id"]].append(h)
+    rows = [dict(p, pw=power_of(p), changes=changes[p["id"]],
+                 net=sum(h["new_power"] - h["old_power"] for h in changes[p["id"]])) for p in players]
+    rows.sort(key=lambda p: (-p["net"], p["name"]))
+    return page(OWNER_PROGRESSION, l, "league", rows=rows, history=history,
+                ups=sum(h["new_power"] > h["old_power"] for h in history),
+                downs=sum(h["new_power"] < h["old_power"] for h in history))
+
 @app.route("/l/<code>/values")
 def values(code):
     l = need_owner(code)  # the owner can look at the hidden values
@@ -2378,6 +2411,27 @@ OWNER_PLAYERS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <td><button form="edit-{{ p.id }}">Save</button></td></tr>{% endfor %}
 </table></div></div>
 {% endblock %}"""
+OWNER_PROGRESSION = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
+<h1>Player progression</h1>
+<p class=muted>Owner only · Recorded matchup power changes</p>
+<p><a href="/l/{{ l.code }}">Back to league</a></p>
+<div class=card><strong style="color:#9ed7aa">{{ ups }} upgrades</strong> · <strong style="color:#f0a39a">{{ downs }} downgrades</strong>
+<p class=muted>Individual history is recorded from this update onward. Earlier changes and manual edits are not reconstructed.</p></div>
+<h2>Current player power</h2>
+{% for p in rows %}
+<details class=card style="margin:8px 0;padding:12px">
+<summary style="cursor:pointer"><strong>{{ p.name }}</strong> · Power {{ p.pw }}
+{% if p.net %}<span style="color:{{ '#9ed7aa' if p.net > 0 else '#f0a39a' }}">({{ '%+d'|format(p.net) }})</span>{% endif %}
+<p class=muted style="margin:4px 0">{{ p.position }} · {{ p.tname or 'Free agent' }}</p></summary>
+{% for h in p.changes %}<p>Week {{ h.round }} · {{ h.old_power }} → {{ h.new_power }} <strong style="color:{{ '#9ed7aa' if h.new_power > h.old_power else '#f0a39a' }}">{{ '%+d'|format(h.new_power-h.old_power) }}</strong></p>
+{% else %}<p class=muted>No recorded changes yet.</p>{% endfor %}
+</details>
+{% endfor %}
+<h2>Matchup history</h2>
+{% for h in history %}<div class=card style="margin:8px 0;padding:12px"><strong>{{ h.player_name }}</strong><p class=muted>Week {{ h.round }} · {{ h.position }}</p>{{ h.old_power }} → {{ h.new_power }}</div>
+{% else %}<p class=muted>History will appear when a matchup finalizes.</p>{% endfor %}
+{% endblock %}"""
+
 VALUES = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <h1>Player values</h1>{% include 'tabs' %}<p class=muted>Only you can see this page. Performance and Score are this matchup's rolls.</p>
 <div class="card scroll tall" style="max-height:700px"><table>
@@ -2442,6 +2496,7 @@ LEAGUE = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 </div>
 <div class=card><p class=muted>Manage player power levels and positions, veto trades, and view hidden player values.</p>
   <a class="btn ghost" href="/l/{{ l.code }}/owner/players">Manage player positions &amp; power</a>
+  <form method=get action="/l/{{ l.code }}/owner/progression" style="display:inline"><button class=ghost>Player progression</button></form>
   <form method=get action="/l/{{ l.code }}/values" style="display:inline"><button class=ghost>Show player values</button></form>
   <form method=post action="/l/{{ l.code }}/practice-season" style="display:inline"><button class=ghost>Run a practice season</button></form>
   <p class=muted>A practice season is a fake, simulated season. It never changes your real league.</p></div></section>
