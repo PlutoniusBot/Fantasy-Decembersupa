@@ -2210,8 +2210,7 @@ TABS = """<nav class="legacy-tabs" style="display:flex;gap:6px;flex-wrap:wrap;ma
 
 DISPATCH = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <section style="background:#f1e6d2;color:#18352d;border-radius:12px;padding:20px 16px;text-align:center;border:1px solid #d8bd85">
-<div style="font-size:.7rem;letter-spacing:2px;text-transform:uppercase">December Draft · North Pole Press</div>
-<h1 style="font-family:Georgia,serif;color:#18352d;font-size:2rem;margin:12px 0">The December Dispatch</h1>
+<img src="/static/dispatch-banner.png" alt="The December Dispatch" style="display:block;width:100%;height:auto;margin:0 auto 12px;border-radius:6px">
 <div style="border-top:3px double #18352d;border-bottom:1px solid #18352d;padding:8px"> {% if chosen %}Week {{ chosen }} · Scouting edition{% else %}Awaiting first edition{% endif %}</div>
 <p style="font-size:.8rem">Fictional rumors and predictions. Some reports are deliberately unreliable; no outcome is guaranteed.</p>
 </section>
