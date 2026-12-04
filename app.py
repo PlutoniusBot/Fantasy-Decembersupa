@@ -352,6 +352,8 @@ def release_schedule(l):
             for holiday in HOLIDAYS}
 
 def release_at(l, r, p):
+    if r is not None and r >= 2:
+        return day(l, r, 3, 18)
     ensure_progression_tables()
     saved = q("select day_offset, hour from public.league_release_schedules where league_id=? and holiday=?",
               (l["id"], p["holiday"]), one=True)
@@ -384,7 +386,7 @@ def next_round(l):
 
 def released(l, p, r):
     """Has this player's score for matchup r been released yet?"""
-    return bool(l["start_date"]) and r is not None and nowt() >= release_at(l, r, p)
+    return bool(l["start_date"]) and r is not None and nowt() >= (day(l, r, 2, 10) if r >= 2 else release_at(l, r, p))
 
 # ---------- scoring and projections ----------
 def power_of(p):
@@ -393,6 +395,22 @@ def power_of(p):
 def gain(p):
     """A player's Score for the current matchup (rolled each week)."""
     return float(p["score"] or 0)
+
+def visible_score(l, p, r):
+    """Read-only deterministic reveal; never changes the stored weekly score."""
+    if not released(l, p, r):
+        return None
+    final = gain(p)
+    if r < 2 or nowt() >= release_at(l, r, p):
+        return final
+    steps = min(128, max(0, int((nowt() - day(l, r, 2, 10)).total_seconds() // 900)))
+    if final <= 0:
+        return 0.0
+    rng = random.Random(f"reveal-v1:{l['id']}:{r}:{p['id']}")
+    weights = [0.0 if rng.random() < 0.35 else rng.expovariate(1.0) for _ in range(128)]
+    total = sum(weights)
+    fraction = sum(weights[:steps]) / total if total else steps / 128
+    return min(final, round(final * fraction, 1))
 
 def prange(p):
     return POWER_RANGE[max(0, min(7, power_of(p)))]
@@ -536,8 +554,10 @@ def team_score(tid, l=None, r=None):
     """Starters only; the bench never counts. With l and r: only scores already released."""
     total = 0.0
     for p in q(f"select * from players where team_id=? and {STARTER}", (tid,)):
-        if l is None or released(l, p, r):
+        if l is None:
             total += gain(p)
+        else:
+            total += visible_score(l, p, r) or 0.0
     if l is not None and r is not None:
         total += team_bonus(l["id"], tid, r)
     return total
@@ -549,7 +569,7 @@ def season_totals(l, nr):
         t[r["player_id"]] = r["s"]
     for p in q("select * from players where league_id=?", (l["id"],)):
         if released(l, p, nr):
-            t[p["id"]] += gain(p)
+            t[p["id"]] += visible_score(l, p, nr) or 0.0
     return t
 
 def standings_from(rec, games):
@@ -888,10 +908,14 @@ def matchup_view(l, gm):
             for p in q(f"select * from players where team_id=? and {STARTER}", (tid,)):
                 rel = r == nr and released(l, p, r)
                 pr = projection(p, lasts)
-                src.append((p, gain(p) if rel else None, pr, p["slot"],
+                src.append((p, visible_score(l, p, r) if rel else None, pr, p["slot"],
                             "" if rel else f"Released {fmt(release_at(l, r, p))}"))
                 if rel:
-                    total += gain(p); proj += gain(p)
+                    total += visible_score(l, p, r) or 0.0
+                    if r < 2 or nowt() >= release_at(l, r, p):
+                        proj += gain(p)
+                    else:
+                        proj += max(pr, visible_score(l, p, r) or 0.0); var += range_sd(p) ** 2
                 else:
                     proj += pr; var += range_sd(p) ** 2
         if not final:
@@ -1013,7 +1037,7 @@ def roster_page(code):
     for p in q("select * from players where team_id=?", (team["id"],)):
         rel = r == nr and released(l, p, nr)
         rows.append({"p": p, "slot": lineup.get(p["id"]), "proj": projection(p, lasts), "rel": rel,
-                     "now": gain(p) if rel else None, "total": totals[p["id"]]})
+                     "now": visible_score(l, p, nr) if rel else None, "total": totals[p["id"]]})
     rows.sort(key=lambda x: (0 if x["slot"] in CAP else 1 if x["slot"] == "bench" else 2,
                              slot_rank.get(x["slot"], 0), x["p"]["name"]))
     counts = {n: sum(1 for x in rows if x["slot"] == n) for n in CAP}
@@ -1025,7 +1049,7 @@ def roster_page(code):
                                   "rows": members,
                                   "starting": sum(1 for x in members if x["slot"] in CAP),
                                   "count": len(members)})
-    proj = sum((x["now"] if x["rel"] else x["proj"]) for x in rows if x["slot"] in CAP)
+    proj = sum((x["now"] if x["rel"] and (nr < 2 or nowt() >= day(l, nr, 3, 18)) else max(x["proj"], x["now"] or 0) if x["rel"] else x["proj"]) for x in rows if x["slot"] in CAP)
     size = len(rows)
     pending = []
     if mine:
@@ -1104,7 +1128,7 @@ def pool_page(code):
     rows = []
     for p in q(sql, args):
         rel = released(l, p, nr)
-        rows.append({"p": p, "proj": projection(p, lasts), "rel": rel, "now": gain(p) if rel else None,
+        rows.append({"p": p, "proj": projection(p, lasts), "rel": rel, "now": visible_score(l, p, nr) if rel else None,
                      "total": totals[p["id"]], "avg": avgs.get(p["id"]), "rank": ranks.get(p["id"]),
                      "team": names.get(p["team_id"], "")})
     keys = {"name": lambda r: r["p"]["name"],
@@ -1134,7 +1158,7 @@ def player_page(code, pid):
     frozen = rel and p["slot"] in CAP
     tr = trades_open(l)
     return page(PLAYER, l, "roster", p=p, hist=hist, team=team, proj=projection(p, lasts), avg=avgs.get(pid), rank=rank,
-                now=gain(p) if rel else None, now_did=did(p, gain(p)) if rel else "",
+                now=visible_score(l, p, nr) if rel else None, now_did=did(p, visible_score(l, p, nr)) if rel else "",
                 release=fmt(release_at(l, nr, p)) if nr else "",
                 can_add=bool(mine) and done and not p["team_id"] and not rel and roster_size(mine) < ROSTER_MAX,
                 can_drop=bool(mine) and done and p["team_id"] == mine and not frozen,
@@ -1693,7 +1717,7 @@ def top_scorers(l):
     nr = next_round(l) if l["start_date"] else None
     rows, label = [], ""
     if nr:
-        cur = [(gain(p), p) for p in q("select * from players where league_id=?", (l["id"],)) if released(l, p, nr)]
+        cur = [(visible_score(l, p, nr), p) for p in q("select * from players where league_id=?", (l["id"],)) if released(l, p, nr)]
         if len(cur) >= 5:
             rows, label = cur, "This week so far"
     if not rows:
