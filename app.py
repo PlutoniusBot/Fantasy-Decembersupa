@@ -2209,10 +2209,10 @@ TABS = """<nav class="legacy-tabs" style="display:flex;gap:6px;flex-wrap:wrap;ma
 {% for key, label, path in [('roster','My Team','/roster'),('matchup','Matchup','/matchup'),('last','Last matchup','/last'),('pool','Pool','/pool'),('trades','Trades','/trades'),('standings','Standings','/standings'),('playoffs','Playoffs','/playoffs'),('draft','Draft','/draft'),('league','League','')] %}<a class="tab{{ ' on' if tab==key }}" href="/l/{{ l.code }}{{ path }}">{{ label }}</a>{% endfor %}</nav>"""
 
 DISPATCH = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
-<section style="background:#f1e6d2;color:#18352d;border-radius:12px;padding:20px 16px;text-align:center;border:1px solid #d8bd85">
-<img src="/static/dispatch-banner.png" alt="The December Dispatch" style="display:block;width:100%;height:auto;margin:0 auto 12px;border-radius:6px">
-<div style="border-top:3px double #18352d;border-bottom:1px solid #18352d;padding:8px"> {% if chosen %}Week {{ chosen }} · Scouting edition{% else %}Awaiting first edition{% endif %}</div>
-<p style="font-size:.8rem">Fictional rumors and predictions. Some reports are deliberately unreliable; no outcome is guaranteed.</p>
+<section style="background:#f1e6d2;color:#18352d;border-radius:12px;overflow:hidden;padding:0;text-align:center;border:1px solid #d8bd85">
+<img src="/static/dispatch-banner.png" alt="The December Dispatch" style="display:block;width:100%;height:auto;margin:0;border-radius:0">
+<div style="border-top:1px solid #c9bda5;border-bottom:1px solid #c9bda5;padding:8px 12px;letter-spacing:.06em;font-family:Georgia,serif"> {% if chosen %}Week {{ chosen }} · Scouting edition{% else %}Awaiting first edition{% endif %}</div>
+<p style="font-size:.8rem;margin:0;padding:10px 16px 14px;color:#43574c">Fictional rumors and predictions. Some reports are deliberately unreliable; no outcome is guaranteed.</p>
 </section>
 {% if editions %}<form method=get style="margin:14px 0"><label>Edition <select name=week>{% for r in editions %}<option value="{{ r }}" {% if r==chosen %}selected{% endif %}>Week {{ r }}</option>{% endfor %}</select></label><button>Read</button></form>{% endif %}
 {% for article in articles %}<article class=card style="margin:12px 0;padding:16px"><div class=muted style="font-size:.72rem;text-transform:uppercase;letter-spacing:1px">{{ article.position }} · {{ article.holiday or 'December' }}</div><h2 style="font-family:Georgia,serif;margin:8px 0">{{ article.headline }}</h2><strong>{{ article.name }}</strong><p>{{ article.body }}</p></article>
