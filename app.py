@@ -269,6 +269,7 @@ def set_auth(code, data):
     a = dict(session.get("auth", {}))
     a[code] = data
     session["auth"] = a
+    session["last"] = code
 
 def is_owner(l):
     a = who(l)
@@ -1934,7 +1935,7 @@ def create():
     ex("update leagues set owner_team=? where id=?", (tid, lid))
     set_auth(code, {"role": "owner", "team_id": tid})
     flash(f"League created. Share the league code {code}. The draft starts by itself once {size} teams have joined.")
-    return redirect(f"/l/{code}/roster")
+    return redirect("/")
 
 @app.post("/go")
 def go():
@@ -1965,7 +1966,7 @@ def team_join(code):
     tid = ex("insert into teams(league_id,name,pin) values(?,?,?)", (l["id"], name, generate_password_hash(pin)))
     set_auth(code, {"role": "team", "team_id": tid})
     flash(f"Welcome, {name}!")
-    return redirect(f"/l/{code}/roster")
+    return redirect("/")
 
 @app.route("/l/<code>/login", methods=["GET", "POST"])
 def login(code):
@@ -1979,13 +1980,13 @@ def login(code):
             if check_password_hash(l["owner_pin"], pin):
                 set_auth(code, {"role": "owner", "team_id": l["owner_team"]})
                 session.permanent = remember
-                return redirect(f"/l/{code}/roster")
+                return redirect("/")
         else:
             t = q("select * from teams where id=? and league_id=?", (pick, l["id"]), one=True)
             if t and check_password_hash(t["pin"], pin):
                 set_auth(code, {"role": "team", "team_id": t["id"]})
                 session.permanent = remember
-                return redirect(f"/l/{code}/roster")
+                return redirect("/")
         flash("Wrong passcode.")
     return page(LOGIN, l, "roster", teams=teams, pick=pick)
 
@@ -2185,7 +2186,44 @@ header{background:#0C241F;box-shadow:none;border:0;position:relative}header:afte
     window.addEventListener("load", () => navigator.serviceWorker.register("/service-worker.js").catch(() => {}));
   }
 })();
-</script></body></html></body></html>"""
+</script>
+<dialog id="release-notes" aria-labelledby="release-title" style="width:min(92vw,420px);max-height:85vh;overflow:auto;border:1px solid #d8bd85;border-radius:18px;padding:22px;background:#18352d;color:#f7f2e8;box-shadow:0 18px 70px #0008">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><span style="color:#d8bd85;font-size:.75rem;letter-spacing:.12em">DECEMBER DRAFT · v1.16</span><form method="dialog" style="margin:0"><button type="submit" aria-label="Close update notes" style="padding:4px 12px">×</button></form></div>
+<h2 id="release-title" style="font-family:Georgia,serif;color:#f7f2e8;margin:12px 0 6px">What's new</h2>
+<ul style="padding-left:20px;margin:8px 0 20px;line-height:1.6">
+<li>Weekly December Dispatch: player rumors, scouting reports and past editions.</li>
+<li>New custom newspaper banner.</li>
+<li>League-wide matchup scores and owner power progression controls.</li>
+<li>From Week 2, scores build every 15 minutes during the live scoring window.</li>
+<li>Home is now the default after signing in.</li>
+</ul>
+<form method="dialog" style="display:grid;gap:10px;margin:0"><button type="submit" value="close">Close</button><button type="submit" value="dismiss" style="background:transparent;color:#d8bd85;border:1px solid #d8bd85">Don't show again until next update</button></form>
+</dialog>
+<script>
+(function(){
+  const version = "1.16";
+  const dialog = document.getElementById("release-notes");
+  const key = "december-draft:dismissed-release";
+  const visitKey = "december-draft:shown-release";
+  if (!dialog || typeof dialog.showModal !== "function") return;
+  let dismissed = false, shown = false;
+  try { dismissed = localStorage.getItem(key) === version; } catch(e) {}
+  try { shown = sessionStorage.getItem(visitKey) === version; } catch(e) {}
+  if (dismissed || shown) return;
+  function showNotes(){
+    if (document.querySelector("dialog[open]")) return;
+    dialog.showModal();
+    try { sessionStorage.setItem(visitKey, version); } catch(e) {}
+  }
+  dialog.addEventListener("close", function(){
+    if (dialog.returnValue === "dismiss") {
+      try { localStorage.setItem(key, version); } catch(e) {}
+    }
+  });
+  if (document.readyState === "complete") showNotes();
+  else window.addEventListener("load", showNotes, {once:true});
+})();
+</script></body></html>"""
 
 MACROS = """{% macro pl(code, id, name) %}<a href="/l/{{ code }}/player/{{ id }}">{{ name }}</a>{% endmacro %}
 {% macro mview(code, v) %}{% from 'm' import pl %}
