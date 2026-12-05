@@ -87,7 +87,7 @@ UNIT_SETS = [
     ("Rat (Zodiac)", ["cheese wedges stolen", "tunnels dug"]),
     ("Ox (Zodiac)", ["acres plowed", "carts pulled"]),
     ("Tiger (Zodiac)", ["pounces", "stripes flashed"]),
-    ("Rabbit (Zodiac)", ["carrots munched", "hops hopped"]),
+    ("Rabbit (Zodiac)", ["carrots eaten", "hops hopped"]),
     ("Dragon (Zodiac)", ["fireballs breathed", "treasures hoarded"]),
     ("Snake (Zodiac)", ["venom injected", "skins shed"]),
     ("Horse (Zodiac)", ["furlongs galloped", "fences jumped"]),
@@ -107,7 +107,7 @@ def units_for(name):
 
 def units_of(p):
     u = p["unit"].split("|") if p["unit"] else []
-    return u if len(u) > 1 else units_for(p["name"])
+    return list(dict.fromkeys("carrots eaten" if x.lower() == "carrots munched" else x for x in (u if len(u) > 1 else units_for(p["name"]))))
 
 def split_units(pid, n, k):
     """Spread n tenths of a point across k activities (stable for the same player and total)."""
@@ -596,7 +596,7 @@ def team_score(tid, l=None, r=None):
             total += visible_score(l, p, r) or 0.0
     if l is not None and r is not None:
         total += team_bonus(l["id"], tid, r)
-    return total
+    return point_sum([total])
 
 def season_totals(l, nr):
     t = defaultdict(float)
@@ -608,12 +608,17 @@ def season_totals(l, nr):
             t[p["id"]] += visible_score(l, p, nr) or 0.0
     return t
 
+def point_sum(values):
+    return sum(round(float(v or 0) * 10) for v in values) / 10
+
+
 def standings_from(rec, games):
     for a, b, sa, sb in games:
         if b is None or a not in rec or b not in rec:
             continue
-        rec[a]["pf"] += sa; rec[a]["pa"] += sb
-        rec[b]["pf"] += sb; rec[b]["pa"] += sa
+        sa, sb = point_sum([sa]), point_sum([sb])
+        rec[a]["pf"] = point_sum([rec[a]["pf"], sa]); rec[a]["pa"] = point_sum([rec[a]["pa"], sb])
+        rec[b]["pf"] = point_sum([rec[b]["pf"], sb]); rec[b]["pa"] = point_sum([rec[b]["pa"], sa])
         if sa > sb:
             rec[a]["w"] += 1; rec[b]["l"] += 1
         elif sa < sb:
@@ -958,6 +963,8 @@ def matchup_view(l, gm):
             bonus = team_bonus(l["id"], tid, r)
             total += bonus
             proj += bonus
+        total = point_sum([total])
+        proj = point_sum([proj])
         rows = [{"id": p["id"], "name": p["name"], "position": p["position"] or "Tradition",
                  "holiday": p["holiday"] or "", "proj": pr, "actual": v, "note": note,
                  "did": did(p, v) if v is not None else ""}
@@ -2126,7 +2133,7 @@ nav{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 22px!important;padding:7px;ba
 .season-label{display:inline-flex;align-items:center;gap:7px;padding:6px 11px;border:1px solid #e5d2a455;border-radius:999px;background:#fffdf71a;color:#f5e9c9;font-size:.67rem;font-weight:850;letter-spacing:.13em;text-transform:uppercase;white-space:nowrap}.season-label:before{content:"✦";color:#e4c77e}
 .seasonal-note{display:flex;align-items:center;gap:9px;margin:0 0 17px;padding:11px 14px;border:1px solid #e8e3d2;border-left:3px solid var(--holiday-red);border-radius:0 11px 11px 0;background:linear-gradient(100deg,#f8eee7,#f8f7f0 72%);color:#58645a;font-size:.9rem}.seasonal-note:before{content:"✧";color:var(--gold)}
 .matchup-card{overflow:hidden;border:1px solid #dce4d9;border-top:3px solid #c6a45a;background:linear-gradient(145deg,#fffefa,#f1f6ef);padding:22px}.matchup-card:after{content:"DECEMBER DRAFT";position:absolute;right:14px;bottom:8px;color:#173f3008;font-size:1.25rem;font-weight:950;letter-spacing:.1em;pointer-events:none}.matchup-card h2{font-size:1.1rem;max-width:70%;margin:0}.matchup-card h2 a{text-decoration:none;color:#1a4934}.matchup-card .total{font-size:2.2rem}.scoreboard-grid{gap:12px;position:relative}.scoreboard-grid .matchup-card{min-height:150px}
-.leader-row td{background:#fbf7e9!important}.top-seed{display:inline-block;margin-left:5px;padding:3px 8px;border-radius:999px;background:#f4ead1;color:#80652f;font-size:.68rem;font-weight:850}.champion-card{border:1px solid #c6a45a!important;background:linear-gradient(120deg,#fff8e5,#fffefa 65%,#edf3e9);box-shadow:0 12px 32px #b99a4a20}.champion-card h2:before{content:"✦ ";color:#b08a37}
+.leader-row td{background:#29483c!important;color:#F7F2E8!important}.leader-row td a{color:#D8BD85!important}.top-seed{display:inline-block;margin-left:5px;padding:3px 8px;border-radius:999px;background:#f4ead1;color:#80652f;font-size:.68rem;font-weight:850}.champion-card{border:1px solid #c6a45a!important;background:linear-gradient(120deg,#fff8e5,#fffefa 65%,#edf3e9);box-shadow:0 12px 32px #b99a4a20}.champion-card h2:before{content:"✦ ";color:#b08a37}
 dialog{background:#fffefa!important;border:1px solid #dce4d9!important;border-radius:18px!important}dialog::backdrop{background:#10281e99;backdrop-filter:blur(4px)}.card>.scroll{margin-top:10px}
 @media(max-width:760px){header{position:relative;padding:12px 15px;min-height:62px}header>a{font-size:1.08rem}main{padding:22px 14px 48px}nav{width:100%;overflow-x:auto;flex-wrap:nowrap;padding:6px}.tab{padding:8px 12px;font-size:.82rem}.card{padding:16px;border-radius:14px}td,th{padding:9px 10px}.season-label{font-size:.6rem;padding:5px 8px}}
 @media(max-width:430px){header{gap:8px}header>span{gap:6px!important}header button{padding:7px 9px;font-size:.8rem;min-height:36px}main{padding-left:11px;padding-right:11px}h1{font-size:1.9rem}.grid{grid-template-columns:minmax(0,1fr)}.matchup-card .total{font-size:1.9rem}}
