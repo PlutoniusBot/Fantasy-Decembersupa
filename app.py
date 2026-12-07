@@ -1592,7 +1592,7 @@ def owner_matchups(code):
     nr = next_round(l)
     names = {t["id"]: t["name"] for t in q("select id,name from teams where league_id=?", (l["id"],))}
     games = []
-    for gm in q("select * from games where league_id=? and b is not null order by round desc,id", (l["id"],)):
+    for gm in q("select * from games where league_id=? and a is not null and b is not null order by round desc,id", (l["id"],)):
         if not gm["final"] and gm["round"] != nr:
             continue
         games.append(dict(gm, name_a=names[gm["a"]], name_b=names[gm["b"]],
@@ -2595,7 +2595,7 @@ STANDINGS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}{% from
 <tr><th>#</th><th>Team</th><th class=n>Record</th><th class=n>Points for</th><th class=n>Points against</th><th class=n>Moves</th></tr>
 {% for s in stand %}<tr{% if loop.index==1 %} class=leader-row{% endif %}><td class=rank>{{ loop.index }}</td>
   <td><a href="/l/{{ l.code }}/roster?team={{ s.id }}">{{ s.name }}</a>{% if loop.index==1 %} <span class=top-seed>Top seed</span>{% endif %}{% if ready and loop.index<=4 %} <span class=pos>Playoff spot</span>{% endif %}</td>
-  <td class=n>{{ s.w }}-{{ s.l }}{% if s.t %}-{{ s.t }}{% endif %}</td><td class=n>{{ '%g'|format(s.pf) }}</td><td class=n>{{ '%g'|format(s.pa) }}</td><td class=n>{{ s.moves }}</td></tr>
+  <td class=n>{{ s.w }}-{{ s.l }}{% if s.t %}-{{ s.t }}{% endif %}{% if s.manual_record %} <small class=muted title="Owner-adjusted record">Adjusted</small>{% endif %}</td><td class=n>{{ '%g'|format(s.pf) }}</td><td class=n>{{ '%g'|format(s.pa) }}</td><td class=n>{{ s.moves }}</td></tr>
 {% else %}<tr><td class=muted>No teams yet.</td></tr>{% endfor %}
 </table><p class=muted>Regular season only (matchups 1 to 6). Equal records are split by points for. Moves are drops, pool pickups, and trades; draft picks don't count.</p></div>
 <section><h2>Stat leaders</h2><div class=grid>
