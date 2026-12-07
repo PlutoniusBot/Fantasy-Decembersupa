@@ -147,6 +147,24 @@ check("team bonuses add together and apply only to the selected team's current w
               - before_sides[bonus_game["b"] if bonus_game["a"] == bo else bonus_game["a"]]["proj"]) < 0.001)
 check("adding team points does not change any player scores", before_player_scores == after_player_scores)
 
+# ---- owner score corrections and authorization ----
+control = owner.get(L + "/owner/matchups")
+with owner.session_transaction() as sess:
+    edit_token = sess["matchup_edit_token"]
+score_path = L + f"/owner/matchups/{bonus_target_game_id}"
+side = "a" if bonus_game["a"] == bo else "b"
+score_form = {"token": edit_token, "side": side, "score": "20.5"}
+check("owner controls load and reject non-owners",
+      control.status_code == 200 and mgrs["Bo"].get(L + "/owner/matchups").status_code == 403
+      and mgrs["Bo"].post(score_path, data=score_form).status_code == 403
+      and owner.post(score_path, data=dict(score_form, token="bad")).status_code == 403)
+check("owner can set current released team score", owner.post(score_path, data=score_form).status_code == 302)
+with app.app.app_context():
+    check("corrected live team score is exact", app.team_score(bo, bonus_league, 1) == 20.5)
+owner.post(score_path, data=dict(score_form, score="15"))
+with app.app.app_context():
+    check("repeated corrections replace the target rather than double count", app.team_score(bo, bonus_league, 1) == 15.0)
+
 # ---- who can see what ----
 app.NOW_OVERRIDE = datetime(2026, 12, 1, 12, tzinfo=EST)
 g = rows("select * from games where round=1")
@@ -299,6 +317,33 @@ for rd in range(1, 9):
         finalized_bonus_score = finalized_bonus_game["score_a"] if finalized_bonus_game["a"] == bo else finalized_bonus_game["score_b"]
         check("team bonus carries into the finalized matchup score",
               abs(finalized_bonus_score - bonus_expected_score) < 0.001)
+        opponent = finalized_bonus_game["score_b" if side == "a" else "score_a"]
+        target = app.point_sum([opponent, 1])
+        player_history = rows("select * from pscores order by player_id,round")
+        check("owner can correct a finalized score", owner.post(score_path, data=dict(score_form, score=str(target))).status_code == 302)
+        corrected = rows("select * from games where id=?", bonus_target_game_id)[0]
+        with app.app.app_context():
+            record = next(x for x in app.standings(bonus_league) if x["id"] == bo)
+        check("corrected final score drives record and PF/PA, not player history",
+              corrected["score_" + side] == target and record["w"] == 1 and record["pf"] == target
+              and record["pa"] == opponent and player_history == rows("select * from pscores order by player_id,round"))
+        record_path = L + f"/owner/records/{bo}"
+        record_form = {"token": edit_token, "wins": "0", "losses": "1", "ties": "0"}
+        check("non-owner cannot edit a record", mgrs["Bo"].post(record_path, data=record_form).status_code == 403)
+        owner.post(record_path, data=record_form)
+        with app.app.app_context():
+            manual_record = next(x for x in app.standings(bonus_league) if x["id"] == bo)
+        check("manual record does not change score or PF/PA", manual_record["l"] == 1 and manual_record["w"] == 0
+              and manual_record["pf"] == target and manual_record["pa"] == opponent)
+        owner.post(score_path, data=dict(score_form, score=str(finalized_bonus_score)))
+    if rd == 2:
+        with app.app.app_context():
+            manual_record = next(x for x in app.standings(bonus_league) if x["id"] == bo)
+        check("later results count on top of a manual record", manual_record["w"] + manual_record["l"] + manual_record["t"] == 2)
+        owner.post(record_path, data={"token": edit_token, "reset": "1"})
+        with app.app.app_context():
+            restored = next(x for x in app.standings(bonus_league) if x["id"] == bo)
+        check("reset restores automatic record", not restored.get("manual_record") and restored["w"] + restored["l"] + restored["t"] == 2)
 check("all 8 matchups finalize by themselves", not rows("select * from games where final=0") and len(rows("select * from games")) == 15)
 progression_runs = rows("select round from public.matchup_progression_runs "
                         "where league_id=(select id from leagues where code='123456') order by round")
