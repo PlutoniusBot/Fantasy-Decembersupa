@@ -369,6 +369,17 @@ def ensure_progression_tables():
             primary key (league_id, round)
         )
     """)
+    database.execute("""create table if not exists public.team_record_overrides (
+  league_id bigint not null references public.leagues(id) on delete cascade,
+  team_id bigint not null references public.teams(id) on delete cascade,
+  through_round integer not null check (through_round between 0 and 6),
+  wins integer not null check (wins between 0 and 6),
+  losses integer not null check (losses between 0 and 6),
+  ties integer not null check (ties between 0 and 6),
+  check (wins + losses + ties <= 6),
+  primary key (league_id, team_id)
+)""")
+    database.execute("alter table public.team_record_overrides enable row level security")
     for table in ("league_release_schedules", "matchup_progression_runs", "matchup_progression", "player_power_history", "player_power_manual", "dispatch_editions"):
         database.execute(f"alter table public.{table} enable row level security")
     database.commit()
@@ -631,9 +642,22 @@ def standings(l):
     """Regular season only (matchups 1-6): record, points for, points against."""
     rec = {t["id"]: {"id": t["id"], "name": t["name"], "w": 0, "l": 0, "t": 0, "pf": 0.0, "pa": 0.0}
            for t in q("select id,name from teams where league_id=?", (l["id"],))}
-    games = [(g_["a"], g_["b"], g_["score_a"], g_["score_b"]) for g_ in q(
-        "select * from games where league_id=? and final=1 and round<=6", (l["id"],))]
-    return standings_from(rec, games)
+    games = q("select * from games where league_id=? and final=1 and round<=6", (l["id"],))
+    standings_from(rec, [(gm["a"], gm["b"], gm["score_a"], gm["score_b"]) for gm in games])
+    ensure_progression_tables()
+    for override in q("select * from public.team_record_overrides where league_id=?", (l["id"],)):
+        tid = override["team_id"]
+        if tid not in rec:
+            continue
+        record = rec[tid]
+        record.update(w=override["wins"], l=override["losses"], t=override["ties"], manual_record=True)
+        for gm in games:
+            if gm["round"] <= override["through_round"] or gm["b"] is None or tid not in (gm["a"], gm["b"]):
+                continue
+            own, opp = (gm["score_a"], gm["score_b"]) if gm["a"] == tid else (gm["score_b"], gm["score_a"])
+            own, opp = point_sum([own]), point_sum([opp])
+            record["w" if own > opp else "l" if own < opp else "t"] += 1
+    return sorted(rec.values(), key=lambda r: (-(r["w"] + r["t"] / 2), -r["pf"], r["name"].lower()))
 
 def seeds(l):
     return [r["id"] for r in standings(l)][:4]
@@ -744,9 +768,14 @@ def finalize_round(l, r):
     lid = l["id"]
     if not q("select 1 from games where league_id=? and round=? and final=0", (lid, r), one=True):
         return
-    for gm in q("select * from games where league_id=? and round=?", (lid, r)):
-        ex("update games set score_a=?, score_b=?, final=1 where id=?",
-           (team_score(gm["a"], l, r), team_score(gm["b"], l, r) if gm["b"] else 0, gm["id"]))
+    ensure_team_bonus_table()
+    for scheduled in q("select id from games where league_id=? and round=? and final=0 order by id", (lid, r)):
+        database = db()
+        gm = database.execute("select * from games where id=? and final=0 for update", (scheduled["id"],)).fetchone()
+        if gm:
+            database.execute("update games set score_a=?, score_b=?, final=1 where id=?",
+                             (team_score(gm["a"], l, r), team_score(gm["b"], l, r) if gm["b"] else 0, gm["id"]))
+        database.commit()
     apply_matchup_progression(lid, r)
     for p in q("select * from players where league_id=?", (lid,)):
         ex("insert or replace into pscores(player_id,round,raw,eff,team_id,slot) values(?,?,?,?,?,?)",
@@ -757,9 +786,10 @@ def finalize_round(l, r):
         for hi, lo in ((0, 3), (1, 2)):  # 1 vs 4, 2 vs 3
             ex("insert into games(league_id,round,a,b) values(?,7,?,?)", (lid, s[hi], s[lo]))
     elif r == 7:
-        s = seeds(l)
-        w = sorted((winner(gm) for gm in q("select * from games where league_id=? and round=7", (lid,))),
-                   key=s.index)
+        semis = q("select * from games where league_id=? and round=7 order by id", (lid,))
+        # Preserve the original bracket's seeding even if regular-season records were corrected later.
+        s = [semis[0]["a"], semis[1]["a"], semis[1]["b"], semis[0]["b"]]
+        w = sorted((winner(gm) for gm in semis), key=s.index)
         ex("insert into games(league_id,round,a,b) values(?,8,?,?)", (lid, w[0], w[1]))
     if r < 8:
         promote_lineups(l, r + 1)
@@ -963,13 +993,15 @@ def matchup_view(l, gm):
             bonus = team_bonus(l["id"], tid, r)
             total += bonus
             proj += bonus
+        else:
+            bonus = point_sum([total, -point_sum(v for _, v, _, _, _ in src)])
         total = point_sum([total])
         proj = point_sum([proj])
         rows = [{"id": p["id"], "name": p["name"], "position": p["position"] or "Tradition",
                  "holiday": p["holiday"] or "", "proj": pr, "actual": v, "note": note,
                  "did": did(p, v) if v is not None else ""}
                 for p, v, pr, slot, note in sorted(src, key=lambda x: (rank.get(x[3], 9), x[0]["name"]))]
-        sides.append({"tid": tid, "team": teams.get(tid, "?"), "rows": rows, "total": total, "proj": proj, "var": var})
+        sides.append({"tid": tid, "team": teams.get(tid, "?"), "rows": rows, "total": total, "proj": proj, "var": var, "adjustment": point_sum([bonus])})
     if not final and len(sides) == 2:
         w = win_prob(sides[0]["proj"], sides[0]["var"], sides[1]["proj"], sides[1]["var"])
         sides[0]["win"], sides[1]["win"] = w, 1 - w
@@ -1550,6 +1582,98 @@ def draft_schedule(code):
         ex("update leagues set draft_at=? where id=?", (when.isoformat(), l["id"]))
         flash(f"Draft scheduled for {when_text(when.isoformat())}. It needs at least 4 teams to start.")
     return redirect(f"/l/{code}")
+
+@app.route("/l/<code>/owner/matchups")
+def owner_matchups(code):
+    l = need_owner(code)
+    import secrets
+    token = session.get("matchup_edit_token") or secrets.token_urlsafe(32)
+    session["matchup_edit_token"] = token
+    nr = next_round(l)
+    names = {t["id"]: t["name"] for t in q("select id,name from teams where league_id=?", (l["id"],))}
+    games = []
+    for gm in q("select * from games where league_id=? and b is not null order by round desc,id", (l["id"],)):
+        if not gm["final"] and gm["round"] != nr:
+            continue
+        games.append(dict(gm, name_a=names[gm["a"]], name_b=names[gm["b"]],
+                          current_a=gm["score_a"] if gm["final"] else team_score(gm["a"], l, nr),
+                          current_b=gm["score_b"] if gm["final"] else team_score(gm["b"], l, nr)))
+    return page(OWNER_MATCHUPS, l, "league", games=games, records=standings(l), token=token)
+
+
+def check_matchup_edit_token():
+    import hmac
+    token = session.get("matchup_edit_token", "")
+    if not token or not hmac.compare_digest(token, request.form.get("token", "")):
+        abort(403)
+
+
+@app.post("/l/<code>/owner/matchups/<int:gid>")
+def owner_change_score(code, gid):
+    l = need_owner(code)
+    check_matchup_edit_token()
+    side = request.form.get("side")
+    value = request.form.get("score", type=float)
+    if side not in ("a", "b") or value is None or not math.isfinite(value) or abs(value) > 10000:
+        flash("Enter a valid team score between -10,000 and 10,000.")
+        return redirect(f"/l/{code}/owner/matchups")
+    value = point_sum([value])
+    ensure_team_bonus_table()
+    with ADV_LOCK:
+        database = db()
+        try:
+            gm = database.execute("select * from games where id=? and league_id=? for update", (gid, l["id"])).fetchone()
+            if not gm or gm["a"] is None or gm["b"] is None:
+                abort(404)
+            if not gm["final"] and gm["round"] != next_round(l):
+                abort(400)
+            # Once the next playoff round exists, changing its feeder would invalidate the bracket.
+            if gm["final"] and gm["round"] == 7 and q("select 1 from games where league_id=? and round=8", (l["id"],), one=True):
+                flash("The championship is already scheduled; semifinal scores are locked.")
+            else:
+                tid = gm[side]
+                field = "score_a" if side == "a" else "score_b"
+                old = gm[field] if gm["final"] else team_score(tid, l, gm["round"])
+                delta = point_sum([value, -old])
+                database.execute(
+                    "insert into public.team_week_bonuses(league_id,team_id,round,points) values(?,?,?,?) "
+                    "on conflict (league_id,team_id,round) do update "
+                    "set points=team_week_bonuses.points + excluded.points",
+                    (l["id"], tid, gm["round"], delta))
+                if gm["final"]:
+                    database.execute(f"update games set {field}=? where id=? and league_id=?", (value, gid, l["id"]))
+                flash(f"Team score corrected to {value:g}." + (" Existing playoff pairings are unchanged." if gm["final"] else " Later player releases will still count."))
+            database.commit()
+        except Exception:
+            database.connection.rollback()
+            raise
+    return redirect(f"/l/{code}/owner/matchups")
+
+
+@app.post("/l/<code>/owner/records/<int:tid>")
+def owner_change_record(code, tid):
+    l = need_owner(code)
+    check_matchup_edit_token()
+    if not q("select 1 from teams where id=? and league_id=?", (tid, l["id"]), one=True):
+        abort(404)
+    ensure_progression_tables()
+    if request.form.get("reset"):
+        ex("delete from public.team_record_overrides where league_id=? and team_id=?", (l["id"], tid))
+        flash("Automatic matchup record restored.")
+    else:
+        wins, losses, ties = (request.form.get(key, type=int) for key in ("wins", "losses", "ties"))
+        complete = q("select count(*) n, coalesce(max(round),0) last_round from games where league_id=? "
+                     "and final=1 and round<=6 and b is not null and (a=? or b=?)", (l["id"], tid, tid), one=True)
+        if any(v is None or v < 0 or v > 6 for v in (wins, losses, ties)) or wins + losses + ties > complete["n"]:
+            flash("Record totals cannot exceed the team's completed regular-season matchups.")
+        else:
+            ex("insert into public.team_record_overrides(league_id,team_id,through_round,wins,losses,ties) "
+               "values(?,?,?,?,?,?) on conflict (league_id,team_id) do update set "
+               "through_round=excluded.through_round,wins=excluded.wins,losses=excluded.losses,ties=excluded.ties",
+               (l["id"], tid, complete["last_round"], wins, losses, ties))
+            flash("Matchup record saved. Future finalized games still count; existing playoff pairings are unchanged.")
+    return redirect(f"/l/{code}/owner/matchups")
+
 
 @app.route("/l/<code>/owner/progression")
 def owner_progression(code):
@@ -2244,6 +2368,7 @@ MACROS = """{% macro pl(code, id, name) %}<a href="/l/{{ code }}/player/{{ id }}
 <div class="grid scoreboard-grid">{% for s in v.sides %}<div class="card matchup-card">
   <div style="display:flex;justify-content:space-between;align-items:baseline"><h2><a href="/l/{{ code }}/roster?team={{ s.tid }}">{{ s.team }}</a></h2>
     <span class=total>{{ '%.1f'|format(s.total if v.final else s.proj) }}</span></div>
+  {% if s.adjustment %}<p class=muted>Team adjustment: {{ '%+.1f'|format(s.adjustment) }} points</p>{% endif %}
   {% if not v.final %}<p class=muted>Projected team score. {{ '%g'|format(s.total) }} released so far.</p>
   {% if s.win is defined %}<div style="background:var(--line);border-radius:4px;overflow:hidden"><div class=bar style="width:{{ (s.win*100)|round|int }}%;border-radius:0"></div></div>
   <p class=muted>{{ (s.win*100)|round|int }}% chance to win</p>{% endif %}{% endif %}</div>{% endfor %}</div>
@@ -2661,6 +2786,30 @@ SECRET_POINTS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 {% else %}<div class=card><p class=muted>No current matchup is available.</p></div>{% endif %}
 {% endblock %}"""
 
+OWNER_MATCHUPS = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
+<h1>Matchup controls</h1>
+<p class=muted>Owner only · {{ l.name }}</p>
+<a class="btn ghost" href="/l/{{ l.code }}">Back to league</a>
+<section><h2>Team records</h2><p class=muted>Override wins, losses and ties for completed regular-season games. Future results still count. Reset restores the automatic record. Points for and against always use finalized matchup scores.</p>
+<div class=grid>{% for t in records %}<div class=card>
+<h3>{{ t.name }}</h3><p class=muted>{{ t.w }}–{{ t.l }}–{{ t.t }}{% if t.manual_record %} · Manual record{% endif %}</p>
+<form method=post action="/l/{{ l.code }}/owner/records/{{ t.id }}" onsubmit="return confirm('Save this team record?')">
+<input type=hidden name=token value="{{ token }}">
+<div class=row style="flex-wrap:wrap">
+{% for key,label,value in [('wins','Wins',t.w),('losses','Losses',t.l),('ties','Ties',t.t)] %}
+<label>{{ label }} <input type=number name="{{ key }}" value="{{ value }}" min=0 max=6 required style="width:64px"></label>{% endfor %}
+</div><div class=row><button>Save record</button>{% if t.manual_record %}<button name=reset value=1 class=ghost formnovalidate>Reset record</button>{% endif %}</div>
+</form></div>{% else %}<p class=muted>No teams yet.</p>{% endfor %}</div></section>
+<section><h2>Team scores</h2><p class=muted>Set a current released or finalized team score. Later player releases continue normally. Corrections do not change player stats or existing playoff pairings. Finalized semifinal scores lock once the championship is scheduled.</p>
+<div class=grid>{% for gm in games %}<div class=card><h3>Matchup {{ gm.round }} · {{ 'Final' if gm.final else 'In progress' }}</h3>
+{% for side,name,score in [('a',gm.name_a,gm.current_a),('b',gm.name_b,gm.current_b)] %}
+<form method=post action="/l/{{ l.code }}/owner/matchups/{{ gm.id }}" onsubmit="return confirm('Correct this team score?')" style="padding:8px 0">
+<input type=hidden name=token value="{{ token }}"><input type=hidden name=side value="{{ side }}">
+<label>{{ name }} <input type=number name=score value="{{ '%.1f'|format(score) }}" step=0.1 min=-10000 max=10000 required></label>
+<button>Save score</button></form>{% endfor %}
+</div>{% else %}<p class=muted>No current or finished matchups yet.</p>{% endfor %}</div></section>
+{% endblock %}"""
+
 LEAGUE = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
 <h1>{{ l.name }}</h1>
 <p class=muted>League code <span class=code>{{ l.code }}</span>. Share it so others can join. {{ teams|length }} of {{ size }} teams.</p>
@@ -2695,6 +2844,7 @@ LEAGUE = """{% extends 'layout' %}""" + AUTH_NAV + """{% block body %}
   </div>{% endfor %}
   <p><button>Save score release schedule</button></p></form>
 </div>
+<div class=card><h3>Matchup management</h3><p class=muted>Correct team scores and win/loss/tie records.</p><a class="btn ghost" href="/l/{{ l.code }}/owner/matchups">Manage matchups &amp; records</a></div>
 <div class=card><p class=muted>Manage player power levels and positions, veto trades, and view hidden player values.</p>
   <a class="btn ghost" href="/l/{{ l.code }}/owner/players">Manage player positions &amp; power</a>
   <form method=get action="/l/{{ l.code }}/owner/progression" style="display:inline"><button class=ghost>Player progression</button></form>

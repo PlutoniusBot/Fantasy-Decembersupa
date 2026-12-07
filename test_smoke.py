@@ -147,6 +147,24 @@ check("team bonuses add together and apply only to the selected team's current w
               - before_sides[bonus_game["b"] if bonus_game["a"] == bo else bonus_game["a"]]["proj"]) < 0.001)
 check("adding team points does not change any player scores", before_player_scores == after_player_scores)
 
+# ---- owner score corrections and authorization ----
+control = owner.get(L + "/owner/matchups")
+with owner.session_transaction() as sess:
+    edit_token = sess["matchup_edit_token"]
+score_path = L + f"/owner/matchups/{bonus_target_game_id}"
+side = "a" if bonus_game["a"] == bo else "b"
+score_form = {"token": edit_token, "side": side, "score": "20.5"}
+check("owner controls load and reject non-owners",
+      control.status_code == 200 and mgrs["Bo"].get(L + "/owner/matchups").status_code == 403
+      and mgrs["Bo"].post(score_path, data=score_form).status_code == 403
+      and owner.post(score_path, data=dict(score_form, token="bad")).status_code == 403)
+check("owner can set current released team score", owner.post(score_path, data=score_form).status_code == 302)
+with app.app.app_context():
+    check("corrected live team score is exact", app.team_score(bo, bonus_league, 1) == 20.5)
+owner.post(score_path, data=dict(score_form, score="15"))
+with app.app.app_context():
+    check("repeated corrections replace the target rather than double count", app.team_score(bo, bonus_league, 1) == 15.0)
+
 # ---- who can see what ----
 app.NOW_OVERRIDE = datetime(2026, 12, 1, 12, tzinfo=EST)
 g = rows("select * from games where round=1")

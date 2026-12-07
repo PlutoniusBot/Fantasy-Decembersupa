@@ -163,3 +163,16 @@ alter table public.team_week_bonuses enable row level security;
 alter table public.league_release_schedules enable row level security;
 alter table public.matchup_progression_runs enable row level security;
 alter table public.matchup_progression enable row level security;
+
+-- Owner-only record overrides; original game results remain intact.
+create table if not exists public.team_record_overrides (
+  league_id bigint not null references public.leagues(id) on delete cascade,
+  team_id bigint not null references public.teams(id) on delete cascade,
+  through_round integer not null check (through_round between 0 and 6),
+  wins integer not null check (wins between 0 and 6),
+  losses integer not null check (losses between 0 and 6),
+  ties integer not null check (ties between 0 and 6),
+  check (wins + losses + ties <= 6),
+  primary key (league_id, team_id)
+);
+alter table public.team_record_overrides enable row level security;
